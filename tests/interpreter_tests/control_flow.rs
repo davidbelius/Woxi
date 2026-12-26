@@ -813,6 +813,72 @@ mod return_value {
   use super::*;
 
   #[test]
+  fn targeted_return_leaves_the_named_scope_across_a_pure_function() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"Module[{}, If[# == 2, Return["found", Module]] & /@ {1, 2, 3}; "missing"]"#).unwrap(),
+      "found"
+    );
+    assert_eq!(
+      interpret("Module[{}, f[] := (Return[34, Module]; 0); f[]; 2]").unwrap(),
+      "34"
+    );
+    assert_eq!(
+      interpret("Module[{}, Block[{}, Return[42, Block]; 0]; 1]").unwrap(),
+      "1"
+    );
+  }
+
+  #[test]
+  fn targeted_return_evaluates_its_target_and_restores_locals() {
+    clear_state();
+    assert_eq!(
+      interpret("q = 9; t = Module; Module[{}, Block[{q = 4}, Check[Do[Return[q, t], {3}], 22]; 3]; 0]").unwrap(),
+      "4"
+    );
+    assert_eq!(interpret("q").unwrap(), "9");
+    assert_eq!(
+      interpret("Module[{}, Module[{}, Return[3, Module]; 0] + 1]").unwrap(),
+      "4"
+    );
+  }
+
+  #[test]
+  fn targeted_return_can_leave_an_iterator_or_handler() {
+    for (code, expected) in [
+      ("Do[Return[42, Do], {4}]", "42"),
+      ("While[True, Return[4, While]]", "4"),
+      ("For[k = 1, k < 4, k++, Return[7, For]]", "7"),
+      ("Table[Return[11, Table], {2}]", "11"),
+      ("Map[Return[5, Map] &, {1, 2}]", "5"),
+      ("Scan[Return[4, Scan] &, {1, 2}]", "4"),
+      ("Catch[Return[8, Catch]]", "8"),
+      ("Check[Return[7, Check], 9]", "7"),
+      ("Fold[Return[#1, Fold] &, 42, {1, 2}]", "42"),
+      ("Nest[Return[42, Nest] &, 1, 2]", "42"),
+      ("Sum[Return[i, Sum], {i, 1, 3}]", "1"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn targeted_return_with_no_enclosing_frame_ends_evaluation() {
+    clear_state();
+    let result =
+      interpret_with_stdout("f[] := (Return[4 + 2, f]; 0); f[]; 99").unwrap();
+    assert_eq!(result.result, "");
+    assert!(
+      result.warnings.iter().any(|warning| warning.contains(
+        "Return::nofunc: Function f not found enclosing Return[6, f]."
+      )),
+      "{:?}",
+      result.warnings
+    );
+  }
+
+  #[test]
   fn return_in_block() {
     clear_state();
     // Return propagates through Block; at top level it yields its argument

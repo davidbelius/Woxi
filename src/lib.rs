@@ -114,6 +114,10 @@ pub enum InterpreterError {
   EvaluationError(String),
   #[error("Return")]
   ReturnValue(Box<syntax::Expr>),
+  /// Return[value, head] unwinds past ordinary Return boundaries until a
+  /// matching enclosing evaluation frame catches it.
+  #[error("Return")]
+  TargetedReturn(Box<syntax::Expr>, Box<syntax::Expr>),
   #[error("Break")]
   BreakSignal,
   #[error("Continue")]
@@ -3832,6 +3836,15 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
               "Goto::nolabel: Label ",
               &tag,
               " not found.",
+            ));
+            return Ok(String::new());
+          }
+          Err(InterpreterError::TargetedReturn(value, target)) => {
+            let head = syntax::format_expr(&target, syntax::ExprForm::Output);
+            let call = helpers::call("Return", vec![*value, *target]);
+            emit_message(&format!(
+              "Return::nofunc: Function {head} not found enclosing {}.",
+              syntax::format_expr(&call, syntax::ExprForm::Output)
             ));
             return Ok(String::new());
           }
