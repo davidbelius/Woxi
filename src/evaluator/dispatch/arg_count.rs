@@ -1083,6 +1083,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "O" => Some((1, 2)),
     "OddQ" => Some((1, 1)),
     "OpenAppend" => Some((0, 1)),
+    "ReadByteArray" => Some((1, usize::MAX)),
     "OpenRead" => Some((1, 1)),
     "OpenWrite" => Some((0, 2)),
     "BinaryWrite" => Some((2, 3)),

@@ -11861,6 +11861,73 @@ mod import_options {
   }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod read_byte_array {
+  use super::*;
+
+  #[test]
+  fn files_are_binary_and_counted_reads_advance() {
+    clear_state();
+    let path = std::env::temp_dir()
+      .join(format!("woxi_read_bytes_{}.dat", std::process::id()));
+    std::fs::write(&path, [0, 255, 206, 187, 13, 10]).unwrap();
+    let file = path.to_string_lossy().replace('\\', "/");
+    interpret(&format!(r#"p = "{file}";"#)).unwrap();
+    for _ in 0..2 {
+      assert_eq!(
+        interpret("Normal[ReadByteArray[p]]").unwrap(),
+        "{0, 255, 206, 187, 13, 10}"
+      );
+    }
+    assert_eq!(
+      interpret("Normal[ReadByteArray[p, 2]]").unwrap(),
+      "{0, 255}"
+    );
+    assert_eq!(
+      interpret("Normal[ReadByteArray[File[p], 2]]").unwrap(),
+      "{206, 187}"
+    );
+    assert_eq!(interpret("Normal[ReadByteArray[p]]").unwrap(), "{13, 10}");
+    assert_eq!(interpret("ReadByteArray[p, 1]").unwrap(), "EndOfFile");
+    interpret("Close[p]").unwrap();
+    std::fs::remove_file(&path).unwrap();
+  }
+
+  #[test]
+  fn explicit_stream_count_and_end_of_file() {
+    clear_state();
+    interpret(r#"s = StringToStream["abc"]"#).unwrap();
+    assert_eq!(interpret("ReadByteArray[s, 0]").unwrap(), "{}");
+    assert_eq!(
+      interpret("Normal[ReadByteArray[s, 2]]").unwrap(),
+      "{97, 98}"
+    );
+    assert_eq!(interpret("StreamPosition[s]").unwrap(), "2");
+    assert_eq!(
+      interpret("Normal[ReadByteArray[s, Infinity]]").unwrap(),
+      "{99}"
+    );
+    assert_eq!(interpret("ReadByteArray[s]").unwrap(), "EndOfFile");
+    interpret("Close[s]").unwrap();
+  }
+
+  #[test]
+  fn missing_sources_and_invalid_counts_fail() {
+    clear_state();
+    let result =
+      interpret_with_stdout(r#"ReadByteArray["woxi-missing-file-789"]"#)
+        .unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|message| message.contains("ReadByteArray::noopen"))
+    );
+    assert_eq!(interpret(r#"ReadByteArray["x", -1]"#).unwrap(), "$Failed");
+  }
+}
+
 mod run_process {
   use super::*;
 

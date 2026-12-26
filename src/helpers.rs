@@ -1,5 +1,15 @@
 use crate::syntax::{BinaryOperator, Expr, UnaryOperator};
 
+/// The byte array expression for `bytes`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn byte_array(bytes: &[u8]) -> Expr {
+  use base64::Engine;
+  call1(
+    "ByteArray",
+    Expr::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
+  )
+}
+
 pub fn neg1(e: Expr) -> Expr {
   Expr::UnaryOp {
     op: UnaryOperator::Minus,

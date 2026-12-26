@@ -22,6 +22,8 @@
 //! addressable for the next one.
 
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::helpers::byte_array;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
@@ -2779,16 +2781,6 @@ const LISTENER_ENCODING: &str = "UTF8";
 // ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
-
-/// The byte array expression for `bytes`.
-#[cfg(not(target_arch = "wasm32"))]
-fn byte_array(bytes: &[u8]) -> Expr {
-  use base64::Engine;
-  call1(
-    "ByteArray",
-    Expr::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
-  )
-}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn end_of_file() -> Expr {
