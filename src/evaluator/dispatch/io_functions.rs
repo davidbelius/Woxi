@@ -335,7 +335,9 @@ fn run_process_ast(
     Some(other) => Some(crate::syntax::expr_to_string(other)),
   };
 
-  let mut directory: Option<std::path::PathBuf> = None;
+  // SetDirectory changes this evaluator's working directory without
+  // changing the OS directory shared by the other evaluator threads.
+  let mut directory = std::path::PathBuf::from(crate::vfs::current_dir());
   // `Inherited` (the default) keeps the interpreter's environment; anything
   // else replaces it outright.
   let mut environment: Option<Vec<(String, String)>> = None;
@@ -358,7 +360,7 @@ fn run_process_ast(
     match name.as_str() {
       "ProcessDirectory" => {
         if let Expr::String(dir) = &value {
-          directory = Some(crate::vfs::resolve(dir));
+          directory = crate::vfs::resolve(dir);
         }
       }
       "ProcessEnvironment" => {
@@ -409,7 +411,19 @@ fn run_process_ast(
   let names_a_path =
     program.contains(path_separators(std::path::MAIN_SEPARATOR));
   let resolved: std::path::PathBuf = match &environment {
-    Some(env) if !names_a_path => {
+    // Resolve explicit paths before handing them to Command. Platforms
+    // differ on whether a relative executable is interpreted before or
+    // after changing to the child's directory. Wolfram checks the child
+    // directory first, then the evaluator's directory.
+    _ if names_a_path => {
+      let candidate = directory.join(program);
+      if candidate.is_file() {
+        candidate
+      } else {
+        crate::vfs::resolve(program)
+      }
+    }
+    Some(env) => {
       let path = env
         .iter()
         .find(|(key, _)| key == "PATH")
@@ -422,14 +436,12 @@ fn run_process_ast(
       };
       found
     }
-    _ => program.into(),
+    None => program.into(),
   };
 
   let mut command = Command::new(resolved);
   command.args(program_args);
-  if let Some(directory) = directory {
-    command.current_dir(directory);
-  }
+  command.current_dir(directory);
   if let Some(environment) = environment {
     command.env_clear();
     for (key, value) in environment {

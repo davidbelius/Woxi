@@ -12005,6 +12005,39 @@ mod managed_process {
   use super::*;
 
   #[test]
+  fn processes_inherit_the_evaluators_working_directory() {
+    clear_state();
+    let original = std::env::current_dir().unwrap();
+    let result = interpret(
+      r#"SetDirectory["/"];
+         p = StartProcess[{"/bin/sh", "-c", "pwd"}]; a = ReadLine[p];
+         b = StringTrim[RunProcess[{"./bin/sh", "-c", "pwd"}, "StandardOutput"]];
+         ResetDirectory[]; {a, b}"#,
+    );
+    assert_eq!(std::env::current_dir().unwrap(), original);
+    assert_eq!(result.unwrap(), "{/, /}");
+    clear_state();
+  }
+
+  #[test]
+  fn relative_programs_resolve_in_child_and_evaluator_directories() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"SetDirectory["/"];
+           a = RunProcess[{"./sh", "-c", "printf child"}, "StandardOutput",
+                          ProcessDirectory -> "bin"];
+           b = RunProcess[{"./bin/sh", "-c", "printf parent"}, "StandardOutput",
+                          ProcessDirectory -> "bin"];
+           ResetDirectory[]; {a, b}"#
+      )
+      .unwrap(),
+      "{child, parent}"
+    );
+    clear_state();
+  }
+
+  #[test]
   fn connections_share_the_position_and_close_only_their_own_pipe() {
     clear_state();
     interpret(r#"p = StartProcess["cat"]; WriteLine[p, "one"]; WriteLine[p, "two"]; Close[ProcessConnection[p, "StandardInput"]]"#).unwrap();
