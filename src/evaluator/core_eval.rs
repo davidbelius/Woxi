@@ -1922,16 +1922,64 @@ fn reevaluate_after_own_value_change(
   }
 }
 
+pub(crate) fn return_signal(
+  value: Expr,
+  target: Option<Expr>,
+) -> InterpreterError {
+  match target {
+    Some(head) => {
+      InterpreterError::TargetedReturn(Box::new(value), Box::new(head))
+    }
+    None => InterpreterError::ReturnValue(Box::new(value)),
+  }
+}
+
+// A target names an active evaluation frame. Rewrites such as If, With
+// and user-defined rules have already given way to their right-hand side.
+// Catch the signal after the scope has restored its local bindings.
+fn return_frame_matches(expr: &Expr, target: &Expr) -> bool {
+  let (Expr::FunctionCall { name, .. }, Expr::Identifier(head)) =
+    (expr, target)
+  else {
+    return false;
+  };
+  name == head
+    && matches!(
+      name.as_str(),
+      "Module"
+        | "Block"
+        | "Do"
+        | "While"
+        | "For"
+        | "Table"
+        | "Map"
+        | "Scan"
+        | "Check"
+        | "Catch"
+        | "Fold"
+        | "Nest"
+        | "Sum"
+    )
+}
+
 pub fn evaluate_expr_to_expr_inner(
   expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  match expr {
+  let result = match expr {
     Expr::List(items) | Expr::FunctionCall { args: items, .. }
       if items.is_shared() || items.is_tree() =>
     {
       evaluate_reusing_fixed_point(expr, items)
     }
     _ => evaluate_expr_to_expr_uncached(expr),
+  };
+  match result {
+    Err(InterpreterError::TargetedReturn(value, target))
+      if return_frame_matches(expr, &target) =>
+    {
+      Ok(*value)
+    }
+    other => other,
   }
 }
 
@@ -3910,7 +3958,8 @@ fn evaluate_expr_to_expr_uncached(
           } else {
             evaluate_expr_to_expr(&args[0])?
           };
-          return Err(InterpreterError::ReturnValue(Box::new(val)));
+          let target = args.get(1).map(evaluate_expr_to_expr).transpose()?;
+          return Err(return_signal(val, target));
         }
         // Break[] and Continue[] raise their loop signals; Break[val] (or
         // Break[val, loop]) also makes `val` the value of the loop it
@@ -4387,6 +4436,7 @@ fn evaluate_expr_to_expr_uncached(
             // is `1` and not `"F"`.
             Err(
               signal @ (InterpreterError::ReturnValue(_)
+              | InterpreterError::TargetedReturn(_, _)
               | InterpreterError::BreakSignal
               | InterpreterError::ContinueSignal
               | InterpreterError::ThrowValue(_, _)

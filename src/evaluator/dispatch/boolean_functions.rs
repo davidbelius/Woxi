@@ -110,7 +110,10 @@ pub fn dispatch_boolean_functions(
       } else {
         args[0].clone()
       };
-      return Some(Err(InterpreterError::ReturnValue(Box::new(val))));
+      return Some(Err(crate::evaluator::return_signal(
+        val,
+        args.get(1).cloned(),
+      )));
     }
     // ControlActive[activeform, normalform] displays as `activeform` only
     // while it appears inside a control that is being actively manipulated,
