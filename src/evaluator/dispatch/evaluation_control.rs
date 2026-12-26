@@ -1006,10 +1006,16 @@ pub fn dispatch_evaluation_control(
     // ByteArray["base64string"] — create a byte array from base64
     "ByteArray" if args.len() == 1 => {
       match &args[0] {
+        // Rewrapping the result of Join or another operation which
+        // already produced a ByteArray preserves its binary contents.
+        array @ Expr::FunctionCall { name, .. }
+          if name == "ByteArray"
+            && crate::functions::string_ast::byte_array_bytes(array)
+              .is_some() =>
+        {
+          return Some(Ok(array.clone()));
+        }
         Expr::List(items) => {
-          // Validate all items are integers in 0..255, encode as base64
-          use base64::Engine;
-          let engine = base64::engine::general_purpose::STANDARD;
           let mut raw_bytes = Vec::new();
           for item in items {
             match item {
@@ -1024,8 +1030,9 @@ pub fn dispatch_evaluation_control(
               }
             }
           }
-          let b64 = engine.encode(&raw_bytes);
-          return Some(Ok(call1("ByteArray", Expr::String(b64))));
+          return Some(Ok(
+            crate::functions::string_ast::byte_array_from_bytes(&raw_bytes),
+          ));
         }
         Expr::String(s) => {
           // Validate base64 string, then store as-is

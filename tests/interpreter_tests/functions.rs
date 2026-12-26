@@ -4735,6 +4735,14 @@ mod byte_array {
   }
 
   #[test]
+  fn byte_array_accepts_an_existing_array() {
+    assert_eq!(
+      interpret("a=ByteArray[{0,1,255}];{ByteArray[a]===a,Normal[ByteArray[a]],Normal[ByteArray[ByteArray[{}]]]}").unwrap(),
+      "{True, {0, 1, 255}, {}}"
+    );
+  }
+
+  #[test]
   fn from_base64() {
     assert_eq!(
       interpret("ByteArray[\"SGVsbG8=\"]").unwrap(),
