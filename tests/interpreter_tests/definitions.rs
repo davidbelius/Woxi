@@ -1215,6 +1215,27 @@ mod saved_files {
   }
 
   #[test]
+  fn dump_save_preserves_association_keys_across_context_paths() {
+    let file = directory("association-keys").join("index.mx");
+    clear_state();
+    run(&format!(
+      r#"AppendTo[$ContextPath, "Packets`"];
+         index = <|Packets`peer[9] -> 17, Other`peer[9] -> 4|>;
+         DumpSave[{:?}, index]"#,
+      file.display()
+    ));
+    clear_state();
+    assert_eq!(
+      run(&format!(
+        "Get[{:?}]; {{index[Packets`peer[9]], index[Other`peer[9]], \
+         First[Keys[index]] === Packets`peer[9]}}",
+        file.display()
+      )),
+      "{17, 4, True}"
+    );
+  }
+
+  #[test]
   fn save_writes_what_was_given() {
     clear_state();
     let file = directory("text").join("f.m");
