@@ -126,10 +126,14 @@ fn notebook_worker_preserves_state_and_frames_responses() {
     assert_eq!(warnings["outputs"][1]["data"], "ComplexInfinity");
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
     let sub = folder.join("tests");
+    // A child of this worker must see the same directory as its cell.
+    let child_sees_test = r#"StringTrim[RunProcess[{First[$CommandLine], "eval", "FileExistsQ[\"cli_tests.rs\"]"}, "StandardOutput"]]"#;
     for (code, expected) in [
       (r#"FileExistsQ["cli_tests.rs"]"#, "True"),
+      (child_sees_test, "True"),
       ("SetDirectory[NotebookDirectory[]]; 1", "1"),
       ("Directory[] === NotebookDirectory[]", "True"),
+      (child_sees_test, "False"),
     ] {
       writeln!(
       stream,
