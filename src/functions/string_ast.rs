@@ -19141,10 +19141,14 @@ pub fn string_to_byte_array_ast(
       return Ok(unevaluated("StringToByteArray", args));
     }
   };
+  Ok(byte_array_from_bytes(&bytes))
+}
+
+/// Use the same packed representation for strings, socket data and slices.
+pub(crate) fn byte_array_from_bytes(bytes: &[u8]) -> Expr {
   use base64::Engine;
   let engine = base64::engine::general_purpose::STANDARD;
-  let b64 = engine.encode(&bytes);
-  Ok(call1("ByteArray", Expr::String(b64)))
+  call1("ByteArray", Expr::String(engine.encode(bytes)))
 }
 
 /// ByteArrayToString[bytearray] - convert a ByteArray to a string (UTF-8 decoding)
