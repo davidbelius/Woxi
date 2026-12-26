@@ -1736,17 +1736,7 @@ fn try_sub_value_curried_match(
   func: &Expr,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
-  let outer_head = {
-    let mut inner: &Expr = func;
-    loop {
-      match inner {
-        Expr::CurriedCall { func: f2, .. } => inner = f2.as_ref(),
-        Expr::FunctionCall { name, .. } => break Some(name.clone()),
-        _ => break None,
-      }
-    }
-  };
-  let head = outer_head?;
+  let head = crate::evaluator::assignment::sub_value_head(func)?;
   let actual = Expr::CurriedCall {
     func: Box::new(func.clone()),
     args: args.to_vec(),

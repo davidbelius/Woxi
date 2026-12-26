@@ -2962,6 +2962,38 @@ mod cases {
       r#"d"#,
     );
   }
+  #[test]
+  fn sub_values_typed_head_binds_the_whole_receiver() {
+    assert_case(
+      r#"s_F[p_Association]:={s,p["msg"]}; a=F[1]; {F[1][<|"msg"->5|>],a[<|"msg"->6|>],Length[SubValues[F]],G[1][3], F[1][3]}"#,
+      r#"{{F[1], 5}, {F[1], 6}, 1, G[1][3], F[1][3]}"#,
+    );
+  }
+
+  #[test]
+  fn sub_values_typed_head_immediate_assignment() {
+    assert_case(
+      r#"q=5;s_F[x_Integer]={s,x,q}; q=7; {F[2][3],F[2][z],Length[SubValues[F]]}"#,
+      r#"{{F[2], 3, 5}, F[2][z], 1}"#,
+    );
+  }
+
+  #[test]
+  fn sub_values_typed_head_specificity() {
+    assert_case(
+      r#"s_F[x_]:={"any",s,x};F[0][x_]:={"special",x}; {F[0][4],F[1,2][5]}"#,
+      r#"{{special, 4}, {any, F[1, 2], 5}}"#,
+    );
+  }
+
+  #[test]
+  fn sub_values_typed_head_more_arguments() {
+    assert_case(
+      r#"s_F[x_][y_]:={s,x,y}; {F[a][b][c],F[a][b]}"#,
+      r#"{{F[a], b, c}, F[a][b]}"#,
+    );
+  }
+
   // A `/;` guard on a SubValue applies with the bindings in place; where
   // it fails the next rule is tried, and the call otherwise stays as is.
   #[test]
