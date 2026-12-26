@@ -2235,6 +2235,17 @@ pub fn join_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
     return join_ast(&lists[..lists.len() - 1]);
   }
 
+  // Generic head concatenation would build ByteArray[base64, base64, …].
+  // Each argument has its own padding, so combine the decoded bytes first.
+  if matches!(&lists[0], Expr::FunctionCall { name, .. } if name == "ByteArray")
+    && let Some(bytes) = lists.iter().try_fold(Vec::new(), |mut bytes, part| {
+      bytes.extend(crate::functions::string_ast::byte_array_bytes(part)?);
+      Some(bytes)
+    })
+  {
+    return Ok(crate::functions::string_ast::byte_array_from_bytes(&bytes));
+  }
+
   // `Rule`/`RuleDelayed` are ordinary (nonatomic) expressions as far as Join
   // is concerned — `Join[a -> b]` gives `a -> b` and `Join[a -> b, c -> d]`
   // gives `Rule[a, b, c, d]`. Normalize them to the generic function-call
