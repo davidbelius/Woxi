@@ -2662,6 +2662,24 @@ pub fn set_association_entry(
   })
 }
 
+/// Unsetting a key succeeds even when it is absent. Do not read the
+/// associated value, since that could trigger a delayed rule.
+pub(crate) fn unset_association_entry(name: &str, key: &syntax::Expr) -> bool {
+  let key = syntax::expr_to_string(key);
+  ENV.with_borrow_mut(|env| {
+    match env.get_mut(name) {
+      Some(StoredValue::Association(pairs)) => {
+        pairs.retain(|(k, _)| *k != key);
+      }
+      Some(StoredValue::ExprVal(syntax::Expr::Association(pairs))) => {
+        pairs.retain(|(k, _)| syntax::expr_to_string(k) != key);
+      }
+      _ => return false,
+    }
+    true
+  })
+}
+
 /// Whether any context alias is in force. Kept to a single lookup: this sits
 /// on the path every symbol resolution takes, while [`context_aliases`] has
 /// to decode the association.
