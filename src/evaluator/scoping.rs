@@ -275,6 +275,38 @@ pub fn module_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+#[derive(Default)]
+struct BlockScope {
+  symbols: Vec<crate::evaluator::symbol_values::SymbolValues>,
+  context_path: Option<crate::ContextPathState>,
+}
+
+impl BlockScope {
+  fn localize(&mut self, name: &str) {
+    // Symbol resolution absorbs assignments to $ContextPath into the
+    // package stack. Restoring its OwnValue alone would leak the new path
+    // as soon as the body reads or formats a symbol.
+    if name == "$ContextPath" && self.context_path.is_none() {
+      self.context_path = Some(crate::save_context_path());
+    }
+    self
+      .symbols
+      .push(crate::evaluator::symbol_values::take_symbol_values(name));
+  }
+}
+
+impl Drop for BlockScope {
+  fn drop(&mut self) {
+    // This also runs when a later initializer exits via Throw or Abort.
+    if let Some(path) = self.context_path.take() {
+      crate::restore_context_path(path);
+    }
+    for saved in self.symbols.drain(..).rev() {
+      crate::evaluator::symbol_values::restore_symbol_values(saved);
+    }
+  }
+}
+
 /// AST-based Block implementation - dynamic scoping (like Module but without unique symbols).
 /// Block[{x = 1, y}, body] - variables are localized but use their original names.
 pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -307,7 +339,7 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // is `{}`, and `f::msg` is unset — which is what lets a package temporarily
   // neutralize a function (`Block[{Simp}, SetAttributes[Simp, HoldAll]; …]`
   // in Rubi) instead of running it.
-  let mut prev: Vec<crate::evaluator::symbol_values::SymbolValues> = Vec::new();
+  let mut scope = BlockScope::default();
 
   for var in &local_vars {
     let var_name = &var.name;
@@ -319,9 +351,7 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(expr) => Some(evaluate_expr_to_expr(expr)?),
       None => None,
     };
-    prev.push(crate::evaluator::symbol_values::take_symbol_values(
-      var_name,
-    ));
+    scope.localize(var_name);
     if let Some(evaluated) = init {
       let evaluated = crate::evaluator::assignment::own_value_expr(&evaluated);
       ENV.with(|e| {
@@ -356,11 +386,7 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => result,
   };
 
-  // Restore previous definitions (even if body returned an error), innermost
-  // local first so nested Blocks on the same symbol unwind in order.
-  for saved in prev.into_iter().rev() {
-    crate::evaluator::symbol_values::restore_symbol_values(saved);
-  }
+  drop(scope);
 
   // The value a Block returns is evaluated once more, now that the localized
   // symbols mean what they did outside: `n = 10; Block[{n}, n]` is 10, even

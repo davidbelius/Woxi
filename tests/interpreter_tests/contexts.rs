@@ -18,6 +18,53 @@ mod package_idiom {
   use super::*;
 
   #[test]
+  fn block_context_path_is_restored_after_formatting_symbols() {
+    clear_state();
+    interpret(PACKAGE).unwrap();
+    assert_eq!(
+      interpret(
+        r#"original = $ContextPath;
+           inside = Block[{$ContextPath = {"System`", "Global`"}}, ToString[P`ctxPub]];
+           {inside, ToString[P`ctxPub], $ContextPath === original}"#
+      ).unwrap(),
+      "{P`ctxPub, ctxPub, True}"
+    );
+  }
+
+  #[test]
+  fn nested_block_context_paths_unwind_after_throw() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"original = $ContextPath;
+           outer = Block[{$ContextPath = {"Outer`", "System`"}},
+             before = ToString[$ContextPath];
+             caught = Catch[Block[{$ContextPath = {"Inner`", "System`"}},
+               ToString[Hold[key]]; Throw[246]]];
+             {caught, ToString[$ContextPath] === before}];
+           {outer, $ContextPath === original}"#
+      )
+      .unwrap(),
+      "{{246, True}, True}"
+    );
+  }
+
+  #[test]
+  fn block_context_path_unwinds_if_an_initializer_throws() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"original = $ContextPath; outer = 5;
+           Catch[Block[{outer = 6, $ContextPath = {"Inside`", "System`"},
+             later = Throw[10]}, Null]];
+           {outer, $ContextPath === original}"#
+      )
+      .unwrap(),
+      "{5, True}"
+    );
+  }
+
+  #[test]
   fn a_nested_package_restores_the_outer_callers_imports() {
     clear_state();
     interpret(
