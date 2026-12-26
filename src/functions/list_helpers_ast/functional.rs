@@ -1287,6 +1287,10 @@ pub(crate) fn expr_children(expr: &Expr) -> Option<Vec<Expr>> {
 
 /// Apply[f, list] - applies f to the elements of list (f @@ list)
 pub fn apply_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
+  // Both @@ and Apply consume the outer Unevaluated. Only the new head
+  // determines which arguments to evaluate after the replacement.
+  let func = crate::evaluator::strip_unevaluated_ref(func);
+  let list = crate::evaluator::strip_unevaluated_ref(list);
   // For associations, Apply operates on values (not rules)
   let items = if let Expr::Association(pairs) = list {
     pairs.iter().map(|(_, v)| v.clone()).collect()
@@ -1310,6 +1314,9 @@ pub fn apply_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
         name: name.clone(),
         args: items.into(),
       })
+    }
+    Expr::Function { .. } if items.len() == 1 => {
+      crate::evaluator::apply_function_to_arg(func, &items[0])
     }
     Expr::Function { body } => {
       let substituted = crate::syntax::substitute_slots(body, &items);
