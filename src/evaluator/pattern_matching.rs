@@ -4892,6 +4892,22 @@ fn match_args_with_sequences(
   match_args_with_prior(expr_args, pat_args, None)
 }
 
+/// In a rule like f[k_][event_, book_:Automatic], defaults belong to
+/// the outer call. Its head is the expression f[k], not the symbol f.
+fn match_compound_args(
+  head: &Expr,
+  actual: &[Expr],
+  patterns: &[Expr],
+) -> Option<Vec<(String, Expr)>> {
+  match_args_with_sequences(actual, patterns).or_else(|| {
+    if actual.len() < patterns.len() && patterns.iter().any(is_optional_slot) {
+      match_with_omitted_optionals(patterns, actual, &expr_to_string(head))
+    } else {
+      None
+    }
+  })
+}
+
 /// The bindings the patterns to the left of the current position already
 /// made, as a chain of borrowed frames (one per recursion step) so that
 /// passing them down costs no copying.
@@ -6763,7 +6779,7 @@ fn match_pattern_impl(
         // The arguments match like a call's: `Defer[Subst][__]` takes any
         // number of them.
         push_match_context(&bindings);
-        let result = match_args_with_sequences(expr_args, pat_args);
+        let result = match_compound_args(expr_func, expr_args, pat_args);
         pop_match_context();
         let b = result?;
         if !merge_bindings(&mut bindings, b) {
@@ -6777,7 +6793,7 @@ fn match_pattern_impl(
         // `FunctionCall` pattern and handled with the calls above.)
         let mut bindings = match_pattern(&expr_head, pat_func)?;
         push_match_context(&bindings);
-        let result = match_args_with_sequences(&expr_args, pat_args);
+        let result = match_compound_args(&expr_head, &expr_args, pat_args);
         pop_match_context();
         let b = result?;
         if !merge_bindings(&mut bindings, b) {
