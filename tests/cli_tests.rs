@@ -189,6 +189,42 @@ fn notebook_worker_updates_sliders_without_advancing_history() {
   });
 }
 
+#[test]
+fn notebook_worker_keeps_choice_expressions_in_the_session() {
+  use serde_json::{Value, json};
+  use std::io::Write;
+  with_notebook_worker(|stream, read| {
+    let code = r#"Manipulate[f[n], {{f, Sqrt, "Function"}, {Sqrt -> "Root", Abs -> "Magnitude", Factorial -> "Factorial"}}, {{n,4}, 1, 6, 1}]"#;
+    writeln!(
+      stream,
+      "{}",
+      json!({"id":"a","code":code,"controlOwner":"test"})
+    )
+    .unwrap();
+    let response = read();
+    let data = &response["outputs"][0]["data"];
+    assert_eq!(data["initial"]["data"], "2", "{response}");
+    assert_eq!(
+      data["controls"][0],
+      json!({"label":"Function","initial":0,"choices":["Root","Magnitude","Factorial"]})
+    );
+    let mut update = |index: Value| {
+      writeln!(
+        stream,
+        "{}",
+        json!({"id":"b","widget":data["widget"],"values":[index,5]})
+      )
+      .unwrap();
+      read()
+    };
+    for bad in [json!(-1), json!(0.5), json!(3)] {
+      assert!(update(bad)["error"].is_string());
+    }
+    assert_eq!(update(json!(1))["frame"]["data"], "5");
+    assert_eq!(update(json!(2))["frame"]["data"], "120");
+  });
+}
+
 fn run_eval(args: &[&str]) -> (String, String, bool) {
   let output = Command::new(woxi_bin())
     .arg("eval")
