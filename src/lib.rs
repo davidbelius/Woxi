@@ -30,10 +30,8 @@ pub use woxi_parser::{Rule, WolframParser};
 
 #[derive(Clone)]
 enum StoredValue {
-  // Keys keep their input-form string (used for lookup comparisons); values
-  // stay structured ASTs so large associations never round-trip through the
-  // parser on access.
-  Association(Vec<(String, syntax::Expr)>),
+  // Keep associations in ExprVal, including their keys. A key's spelling
+  // can change with $ContextPath or a symbol's formatting rules.
   Raw(String),           // keep evaluated textual value
   ExprVal(syntax::Expr), // keep as structured AST for fast Part access
 }
@@ -671,7 +669,6 @@ pub fn lookup_env_as_expr(name: &str) -> Option<syntax::Expr> {
         Ok(expr) => expr,
         Err(_) => syntax::Expr::String(s.clone()),
       },
-      StoredValue::Association(_) => syntax::Expr::Identifier(name.to_string()),
     })
   })
 }
@@ -2610,36 +2607,16 @@ pub fn variable_value(name: &str) -> Option<syntax::Expr> {
   match stored {
     StoredValue::ExprVal(expr) => Some(expr),
     StoredValue::Raw(raw) => syntax::string_to_expr(&raw).ok(),
-    StoredValue::Association(items) => Some(syntax::Expr::Association(
-      items
-        .into_iter()
-        .map(|(k, v)| {
-          let key = syntax::string_to_expr(&k)
-            .unwrap_or_else(|_| syntax::Expr::String(k.clone()));
-          (key, v)
-        })
-        .collect(),
-    )),
   }
 }
 
 /// Is the symbol `name` bound to an Association?
-///
-/// One reaches `ENV` in either of two shapes: the key-string
-/// [`StoredValue::Association`] a top-level `a = <||>` builds, or a plain
-/// `Expr::Association` inside [`StoredValue::ExprVal`] — which is what
-/// `Module[{a = <||>}, …]` leaves, since localization stores the evaluated
-/// initial value as an expression. Both must count, or `a[key] = value`
-/// installs a DownValue on the local instead of adding a key.
 pub fn symbol_holds_association(name: &str) -> bool {
   ENV.with(|e| {
     e.try_borrow().is_ok_and(|env| {
       matches!(
         env.get(name),
-        Some(
-          StoredValue::Association(_)
-            | StoredValue::ExprVal(syntax::Expr::Association(_))
-        )
+        Some(StoredValue::ExprVal(syntax::Expr::Association(_)))
       )
     })
   })
@@ -2652,21 +2629,13 @@ pub fn set_association_entry(
   key: &syntax::Expr,
   value: syntax::Expr,
 ) -> bool {
-  let key_string = syntax::expr_to_string(key);
   ENV.with(|e| {
     let mut env = e.borrow_mut();
     match env.get_mut(name) {
-      Some(StoredValue::Association(pairs)) => {
-        match pairs.iter_mut().find(|(k, _)| *k == key_string) {
-          Some(pair) => pair.1 = value,
-          None => pairs.push((key_string, value)),
-        }
-        true
-      }
       Some(StoredValue::ExprVal(syntax::Expr::Association(pairs))) => {
         match pairs
           .iter_mut()
-          .find(|(k, _)| syntax::expr_to_string(k) == key_string)
+          .find(|(k, _)| evaluator::pattern_matching::expr_equal(k, key))
         {
           Some(pair) => pair.1 = value,
           None => pairs.push((key.clone(), value)),
@@ -2681,15 +2650,11 @@ pub fn set_association_entry(
 /// Unsetting a key succeeds even when it is absent. Do not read the
 /// associated value, since that could trigger a delayed rule.
 pub(crate) fn unset_association_entry(name: &str, key: &syntax::Expr) -> bool {
-  let key = syntax::expr_to_string(key);
   ENV.with(|e| {
     let mut env = e.borrow_mut();
     match env.get_mut(name) {
-      Some(StoredValue::Association(pairs)) => {
-        pairs.retain(|(k, _)| *k != key);
-      }
       Some(StoredValue::ExprVal(syntax::Expr::Association(pairs))) => {
-        pairs.retain(|(k, _)| syntax::expr_to_string(k) != key);
+        pairs.retain(|(k, _)| !evaluator::pattern_matching::expr_equal(k, key));
       }
       _ => return false,
     }
@@ -2704,7 +2669,6 @@ pub fn has_context_aliases() -> bool {
   ENV.with(|e| {
     e.try_borrow()
       .is_ok_and(|env| match env.get("$ContextAliases") {
-        Some(StoredValue::Association(items)) => !items.is_empty(),
         Some(StoredValue::ExprVal(syntax::Expr::Association(items))) => {
           !items.is_empty()
         }
@@ -2758,16 +2722,13 @@ pub fn set_context_alias(alias: &str, target: Option<&str>) {
   let items = aliases
     .into_iter()
     .map(|(name, target)| {
-      (
-        syntax::expr_to_string(&syntax::Expr::String(name)),
-        syntax::Expr::String(target),
-      )
+      (syntax::Expr::String(name), syntax::Expr::String(target))
     })
     .collect();
   ENV.with(|e| {
     e.borrow_mut().insert(
       "$ContextAliases".to_string(),
-      StoredValue::Association(items),
+      StoredValue::ExprVal(syntax::Expr::Association(items)),
     )
   });
 }
@@ -3494,18 +3455,6 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
           Ok(e) => (Some(e), val),
           Err(_) => (None, val),
         },
-        StoredValue::Association(items) => {
-          let items_expr: Vec<(syntax::Expr, syntax::Expr)> = items
-            .iter()
-            .map(|(k, v)| {
-              let key_expr = syntax::string_to_expr(k)
-                .unwrap_or(syntax::Expr::Identifier(k.clone()));
-              (key_expr, v.clone())
-            })
-            .collect();
-          let e = shown(&syntax::Expr::Association(items_expr));
-          (Some(e.clone()), syntax::expr_to_output(&e))
-        }
       };
       if let Some(e) = expr {
         set_fast_path_result_expr(e);
@@ -10048,12 +9997,7 @@ fn store_function_definition(
   // `s = <|"a" -> 1|>; s[n_Integer] := n + 100` writes the entry
   // `n_Integer :> n + 100`, which no lookup ever matches. `set_delayed_ast`
   // knows that rule, so hand the definition to it rather than storing one.
-  let holds_association = ENV.with(|e| {
-    matches!(
-      e.borrow().get(&func_name),
-      Some(StoredValue::Association(_))
-    )
-  });
+  let holds_association = symbol_holds_association(&func_name);
   // Likewise a head bound to another symbol or call: with `g = f`,
   // `g[x_] := …` defines `f[x_]`, which `set_delayed_ast` works out.
   if (holds_association

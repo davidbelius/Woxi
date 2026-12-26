@@ -3647,7 +3647,6 @@ fn evaluate_function_call_ast_inner(
       crate::StoredValue::Raw(val_str) => {
         crate::syntax::string_to_expr(val_str).ok()
       }
-      crate::StoredValue::Association(_) => None,
     };
     // `g = Derivative[1, 0][f]; g[x, y]` applies the stored derivative operator.
     if let Some(Expr::CurriedCall {

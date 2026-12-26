@@ -35,7 +35,6 @@ pub fn refine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         e.borrow().get("$Assumptions").map(|sv| match sv {
           crate::StoredValue::Raw(s) => s.clone(),
           crate::StoredValue::ExprVal(e) => expr_to_string(e),
-          crate::StoredValue::Association(_) => "True".to_string(),
         })
       })
       .unwrap_or_else(|| "True".to_string());
@@ -9139,7 +9138,6 @@ pub(crate) fn current_assumptions() -> Option<Expr> {
     e.borrow().get("$Assumptions").map(|sv| match sv {
       crate::StoredValue::Raw(s) => s.clone(),
       crate::StoredValue::ExprVal(e) => expr_to_string(e),
-      crate::StoredValue::Association(_) => "True".to_string(),
     })
   })?;
   if assumptions_str == "True" || assumptions_str.is_empty() {
@@ -11451,7 +11449,6 @@ fn simplify_conditional_expression(value: &Expr, cond: &Expr) -> Expr {
         crate::StoredValue::ExprVal(ex) => {
           (expr_to_string(ex), Some(ex.clone()))
         }
-        crate::StoredValue::Association(_) => ("True".to_string(), None),
       })
     })
     .unwrap_or(("True".to_string(), None));
