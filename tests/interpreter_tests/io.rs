@@ -11861,6 +11861,60 @@ mod import_options {
   }
 }
 
+mod expression_json {
+  use super::*;
+
+  #[test]
+  fn symbol_string_and_call_encodings() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"ExportString[f[x, "a/b", True, False, Null, None], "ExpressionJSON", "Compact" -> True]"#).unwrap(),
+      r#"["f","x","'a\/b'",true,false,null,"None"]"#
+    );
+    assert_eq!(
+      interpret(r#"ExportString[{1, 2}, "ExpressionJSON"]"#).unwrap(),
+      "[\n\t\"List\",\n\t1,\n\t2\n]"
+    );
+    assert_eq!(
+      interpret(
+        r#"Normal[ExportByteArray[FromCharacterCode[955], "ExpressionJSON"]]"#
+      )
+      .unwrap(),
+      "{34, 39, 206, 187, 39, 34}"
+    );
+  }
+
+  #[test]
+  fn preserves_symbolic_structure_and_numeric_types() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"ExportString[{<|"a" -> 1|>, Hold[1 + x], f[1][2], 1/2, I, 42., 0.01, 9223372036854775808}, "ExpressionJSON", "Compact" -> True]"#).unwrap(),
+      r#"["List",["Association",["Rule","'a'",1]],["Hold",["Plus",1,"x"]],[["f",1],2],["Rational",1,2],["Complex",0,1],4.2e1,1.0e-2,"9223372036854775808"]"#
+    );
+  }
+
+  #[test]
+  fn constructs_the_whole_tree_before_evaluation() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"ImportString["[\"Plus\",1,2]", "ExpressionJSON"]"#).unwrap(),
+      "3"
+    );
+    assert_eq!(
+      interpret(
+        r#"ImportString["[\"Hold\",[\"Plus\",1,2]]", "ExpressionJSON"]"#
+      )
+      .unwrap(),
+      "Hold[1 + 2]"
+    );
+    assert_eq!(interpret(r#"a = <|"key" -> {x, "λ", True, False, Null}|>; ImportByteArray[ExportByteArray[a, "ExpressionJSON"], "ExpressionJSON"] === a"#).unwrap(), "True");
+    assert_eq!(
+      interpret(r#"ImportString["{}", "ExpressionJSON"]"#).unwrap(),
+      "$Failed"
+    );
+  }
+}
+
 mod byte_array_formats {
   use super::*;
 

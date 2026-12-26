@@ -69,6 +69,7 @@ pub mod element_data;
 pub mod entity_ast;
 pub mod example_data;
 pub mod expr_form;
+pub(crate) mod expression_json;
 pub mod fem2d;
 pub mod field_plot;
 pub mod financial_ast;
