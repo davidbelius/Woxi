@@ -3982,7 +3982,7 @@ ClassPriors,"",🚫,,10.0,4052
 DiscreteChirpZTransform,"",,,9.0,4052
 GoodmanKruskalGamma,"Goodman-Kruskal gamma rank-correlation coefficient (concordant minus discordant over untied pairs)",✅,pure,9.0,4052
 ImagePeriodogram,"Log-scaled centered power spectrum of an image as a byte image",✅,pure,9.0,4052
-ImportByteArray,"",,,11.2,4052
+ImportByteArray,"Read WXF expressions or text formats from a byte array",✅,effectful,11.2,4052
 InverseDistanceTransform,"",,,8.0,4052
 LinkActivate,"",🚫,,3.0,4052
 LocalTimeZone,"",,,10.0,4052
@@ -4056,7 +4056,7 @@ DirichletTransform,"Dirichlet series of a sequence of arithmetic functions, powe
 DiscreteLyapunovSolve,"Solves a.x.aT - x == c (3-arg a.x.b - x == c) exactly for real numeric matrices; diagonal symbolic a gives Conjugate closed forms",✅,pure,8.0,4138
 EdgeTaggedGraph,"Graph whose edges all carry a tag; an untagged edge is tagged by how many copies of it came before",✅,pure,12.1,4138
 EstimatorRegulator,"",,,8.0,4138
-ExportByteArray,"",,,11.2,4138
+ExportByteArray,"Serialize an expression to a byte array using WXF or an ExportString format",✅,pure,11.2,4138
 FindEdgeCut,"",,,9.0,4138
 FractionBoxOptions,"",🚫,,4.0,4138
 FrontEndEventActions,"",🚫,,6.0,4138

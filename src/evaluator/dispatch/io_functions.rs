@@ -2534,25 +2534,7 @@ pub fn dispatch_io_functions(
         let Expr::String(text) = &rendered else {
           return Some(Ok(fail_expr()));
         };
-        // These formats come back from `ExportString` as their UTF-8 bytes,
-        // one character per byte; writing that string as UTF-8 again would
-        // encode non-ASCII text twice.
-        let bytes: Vec<u8> = if matches!(
-          text_format,
-          "CSV"
-            | "TSV"
-            | "JSON"
-            | "RawJSON"
-            | "Text"
-            | "Table"
-            | "List"
-            | "Lines"
-        ) && text.chars().all(|c| (c as u32) < 256)
-        {
-          text.chars().map(|c| c as u8).collect()
-        } else {
-          text.clone().into_bytes()
-        };
+        let bytes = export_string_bytes(text, text_format);
         if let Err(e) = std::fs::write(crate::vfs::resolve(&filename), bytes)
           .map_err(|e| {
             InterpreterError::EvaluationError(format!("Export: {e}"))
@@ -2772,6 +2754,12 @@ pub fn dispatch_io_functions(
         rasterize.as_deref(),
       );
       return Some(Ok(Expr::String(filename)));
+    }
+    "ExportByteArray" if args.len() >= 2 => {
+      return Some(export_byte_array(args));
+    }
+    "ImportByteArray" if !args.is_empty() => {
+      return Some(import_byte_array(args));
     }
     "ExportString" if args.len() == 2 || args.len() == 3 => {
       // ExportString[expr, "format"] - return string representation.
@@ -5317,6 +5305,91 @@ fn strip_comments(text: &str) -> String {
     }
   }
   out
+}
+
+// ExportString returns a byte string for these formats. Encoding it a
+// second time would turn each non-ASCII byte into multiple UTF-8 bytes.
+fn export_string_bytes(text: &str, format: &str) -> Vec<u8> {
+  if matches!(
+    format,
+    "CSV"
+      | "TSV"
+      | "JSON"
+      | "RawJSON"
+      | "Text"
+      | "Table"
+      | "List"
+      | "Lines"
+      | "PDF"
+  ) && text.chars().all(|c| (c as u32) < 256)
+  {
+    text.chars().map(|c| c as u8).collect()
+  } else {
+    text.as_bytes().to_vec()
+  }
+}
+
+fn export_byte_array(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let Expr::String(format) = &args[1] else {
+    return Ok(unevaluated("ExportByteArray", args));
+  };
+  if format == "WXF" {
+    return crate::functions::wxf_ast::binary_serialize_ast(&args[..1]);
+  }
+  let Expr::String(ref text) =
+    crate::evaluator::evaluate_function_call_ast("ExportString", args)?
+  else {
+    return Ok(unevaluated("ExportByteArray", args));
+  };
+  use base64::Engine;
+  let encoded = base64::engine::general_purpose::STANDARD
+    .encode(export_string_bytes(text, format));
+  Ok(call1("ByteArray", Expr::String(encoded)))
+}
+
+fn import_byte_array(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let Some(bytes) = crate::functions::string_ast::byte_array_bytes(&args[0])
+  else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ImportByteArray::barray: ",
+      &args[0],
+      " is not a ByteArray object or {}.",
+    ));
+    return Ok(unevaluated("ImportByteArray", args));
+  };
+  let (format, element) = match args.get(1) {
+    Some(Expr::String(s)) => (s.as_str(), None),
+    Some(Expr::List(parts)) if !parts.is_empty() => {
+      let Expr::String(format) = &parts[0] else {
+        return Ok(unevaluated("ImportByteArray", args));
+      };
+      (format.as_str(), parts.get(1))
+    }
+    None if bytes.starts_with(b"8:") => ("WXF", None),
+    None => ("Text", None),
+    _ => return Ok(unevaluated("ImportByteArray", args)),
+  };
+  if format == "WXF" {
+    let head = match element {
+      Some(Expr::String(s)) if s == "HeldExpression" => {
+        Some(id_expr("HoldComplete"))
+      }
+      None => None,
+      Some(Expr::String(s)) if s == "Expression" => None,
+      _ => return Ok(unevaluated("ImportByteArray", args)),
+    };
+    return crate::functions::wxf_ast::deserialize_wxf(
+      &bytes,
+      head.as_ref(),
+      "Import",
+    );
+  }
+  let mut forwarded = args.to_vec();
+  forwarded[0] = Expr::String(bytes.into_iter().map(char::from).collect());
+  if args.len() == 1 {
+    forwarded.push(str_expr(format));
+  }
+  crate::evaluator::evaluate_function_call_ast("ImportString", &forwarded)
 }
 
 /// What `ExportString` hands back for a text format: the UTF-8 encoding

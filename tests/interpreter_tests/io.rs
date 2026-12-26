@@ -11861,6 +11861,69 @@ mod import_options {
   }
 }
 
+mod byte_array_formats {
+  use super::*;
+
+  #[test]
+  fn wxf_shares_the_binary_codec() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"ExportByteArray[{1, 2}, "WXF"] === BinarySerialize[{1, 2}]"#
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(r#"b = BinarySerialize[{1, 2}]; ImportByteArray[b, "WXF"]"#)
+        .unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(interpret("ImportByteArray[b]").unwrap(), "{1, 2}");
+    assert_eq!(
+      interpret(r#"ImportByteArray[b, {"WXF", "HeldExpression"}]"#).unwrap(),
+      "HoldComplete[{1, 2}]"
+    );
+    let result =
+      interpret_with_stdout(r#"ImportByteArray[ByteArray[{1, 2, 3}], "WXF"]"#)
+        .unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|message| message.contains("Import::corrupt"))
+    );
+  }
+
+  #[test]
+  fn text_formats_encode_utf8_once() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"Normal[ExportByteArray[FromCharacterCode[955], "Text"]]"#)
+        .unwrap(),
+      "{206, 187}"
+    );
+    assert_eq!(
+      interpret(
+        r#"Normal[ExportByteArray[FromCharacterCode[955], "RawJSON"]]"#
+      )
+      .unwrap(),
+      "{34, 206, 187, 34}"
+    );
+    assert_eq!(
+      interpret(r#"ImportByteArray[ByteArray[{206, 187}], "Text"]"#).unwrap(),
+      "λ"
+    );
+    assert_eq!(
+      interpret(r#"ImportByteArray[ByteArray[{49, 44, 50, 10}], "CSV"]"#)
+        .unwrap(),
+      "{{1, 2}}"
+    );
+    assert_eq!(interpret(r#"ImportByteArray[ExportByteArray[<|"key" -> "λ"|>, "RawJSON"], "RawJSON"]["key"]"#).unwrap(), "λ");
+  }
+}
+
 mod run_process {
   use super::*;
 

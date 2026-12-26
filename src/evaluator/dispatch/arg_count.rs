@@ -1810,6 +1810,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "BernoulliProcess" => Some((1, 1)),
     "BesselYZero" => Some((2, 3)),
     "BezierFunction" => Some((1, 2)),
+    "ImportByteArray" => Some((1, usize::MAX)),
+    "ExportByteArray" => Some((2, usize::MAX)),
     "BinaryDeserialize" => Some((1, 2)),
     "BinaryImageQ" => Some((1, 1)),
     "BinarySerialize" => Some((1, 1)),
