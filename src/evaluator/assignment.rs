@@ -3594,11 +3594,31 @@ fn downvalue_arg_info(
       }
       // Simple pattern: x_ or x_Head
       _ => {
+        // Anonymous blanks occupy real argument slots. The empty name is
+        // reserved for a guard without an argument, and a structural marker
+        // would make `f[_]` a different rule from `f[x_]`.
+        let blank = match arg {
+          Expr::FunctionCall { name, .. }
+            if matches!(
+              name.as_str(),
+              "Blank" | "BlankSequence" | "BlankNullSequence"
+            ) =>
+          {
+            Some(
+              crate::evaluator::pattern_matching::long_form_blanks_to_patterns(
+                arg,
+              ),
+            )
+          }
+          _ => None,
+        };
+        let arg = blank.as_ref().unwrap_or(arg);
         let (pat_name, head, blank_type) = extract_pattern_info(arg);
-        // Check for anonymous pattern identifiers (_, __, ___)
         let is_anonymous_pattern = pat_name.is_empty()
-          && head.is_none()
-          && matches!(arg, Expr::Identifier(name) if name.starts_with('_'));
+          && (matches!(
+            arg,
+            Expr::Pattern { .. } | Expr::PatternOptional { .. }
+          ) || matches!(arg, Expr::Identifier(name) if name.starts_with('_')));
         if is_anonymous_pattern {
           let param_name = format!("_dv{i}");
           params.push(param_name);
