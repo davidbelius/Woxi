@@ -5929,6 +5929,38 @@ mod csv_import {
 
   #[test]
   #[cfg(not(target_arch = "wasm32"))]
+  fn import_unreachable_url_does_not_abort_the_caller() {
+    // Reserve and release a loopback port, as in import_unreachable_url.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+      .unwrap()
+      .local_addr()
+      .unwrap()
+      .port();
+    for (suffix, element) in [
+      ("txt", r#", "Text", TimeConstraint -> 1"#),
+      ("txt", ""),
+      ("txt", r#", "Data""#),
+      ("csv", ""),
+      ("json", ""),
+      ("svg", ""),
+      ("xlsx", ""),
+      ("root", ""),
+    ] {
+      let url = format!("http://127.0.0.1:{port}/absent.{suffix}");
+      let r = woxi::interpret_with_stdout(&format!(
+        r#"{{Import["{url}"{element}], 1+2}}"#
+      ))
+      .unwrap();
+      assert_eq!(r.result, "{$Failed, 3}", "{suffix} {element}");
+      assert!(
+        r.warnings.iter().any(|w| w.starts_with("Import::nfurl:")),
+        "{suffix} {element}"
+      );
+    }
+  }
+
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
   fn import_csv_from_url_default() {
     // Regression test: Import[url] with a .csv URL must fetch and parse the
     // CSV (previously it was routed to the image importer and always failed
