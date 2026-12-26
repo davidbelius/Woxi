@@ -27,10 +27,14 @@ fn woxi_bin() -> PathBuf {
   path
 }
 
-#[test]
-fn notebook_worker_preserves_state_and_frames_responses() {
+fn with_notebook_worker(
+  check: impl FnOnce(
+    &mut std::net::TcpStream,
+    &mut dyn FnMut() -> serde_json::Value,
+  ),
+) {
   use serde_json::{Value, json};
-  use std::io::{BufRead, BufReader, Write};
+  use std::io::{BufRead, BufReader};
   use std::net::{Ipv4Addr, Shutdown, TcpListener};
   use std::process::Stdio;
   use std::time::Duration;
@@ -57,65 +61,77 @@ fn notebook_worker_preserves_state_and_frames_responses() {
     serde_json::from_str(&responses.next().unwrap().unwrap()).unwrap()
   };
   assert_eq!(read(), json!({"session": "notebook"}));
+  check(&mut stream, &mut read);
+  stream.shutdown(Shutdown::Write).unwrap();
+  let output = child.wait_with_output().unwrap();
+  assert!(output.status.success());
+  assert!(output.stdout.is_empty() && output.stderr.is_empty());
+}
 
-  // Multiple requests in one write and a split request must both work.
-  stream.write_all(b"invalid\n{\"id\":\"one\",").unwrap();
-  assert!(read()["error"].is_string());
-  writeln!(stream, r#""code":"f[x_] := x^2;\nPrint[\"λ\"]; f[9]"}}"#).unwrap();
-  let first = read();
-  assert_eq!(first["id"], "one");
-  assert_eq!(first["outputs"][0]["kind"], "print");
-  assert_eq!(first["outputs"][0]["data"].as_str().unwrap().trim(), "λ");
-  assert_eq!(first["outputs"][1]["data"], "81");
-  for (id, code) in [
-    ("two", "{%, f[4], $Line}"),
-    ("hidden", "f[3];"),
-    ("syntax", "1 + ["),
-    ("plot", "Plot[x^2,{x,-1,1}]"),
-    ("text", "f[7]"),
-    ("lines", "2 + 2\nf[2];\nf[8]"),
-    ("warnings", "1/0"),
-  ] {
-    writeln!(stream, "{}", json!({"id": id, "code": code})).unwrap();
-  }
-  let second = read();
-  assert_eq!(second["id"], "two");
-  assert_eq!(second["outputs"][0]["data"], "{81, 16, 2}");
-  let hidden = read();
-  assert_eq!(hidden["id"], "hidden");
-  assert_eq!(hidden["outputs"], json!([]));
-  let syntax = read();
-  assert_eq!(syntax["id"], "syntax");
-  assert!(syntax["error"].is_string());
-  let plot = read();
-  assert_eq!(plot["outputs"][0]["kind"], "svg");
-  assert!(
-    plot["outputs"][0]["data"]
-      .as_str()
-      .unwrap()
-      .contains("<svg")
-  );
-  let text = read();
-  assert_eq!(text["outputs"], json!([{"kind":"text","data":"49"}]));
-  let lines = read();
-  assert_eq!(
-    lines["outputs"],
-    json!([
-      {"kind":"text","data":"4"},
-      {"kind":"text","data":"64"}
-    ])
-  );
-  let warnings = read();
-  assert_eq!(warnings["outputs"][0]["kind"], "message");
-  assert_eq!(warnings["outputs"][1]["data"], "ComplexInfinity");
-  let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
-  let sub = folder.join("tests");
-  for (code, expected) in [
-    (r#"FileExistsQ["cli_tests.rs"]"#, "True"),
-    ("SetDirectory[NotebookDirectory[]]; 1", "1"),
-    ("Directory[] === NotebookDirectory[]", "True"),
-  ] {
-    writeln!(
+#[test]
+fn notebook_worker_preserves_state_and_frames_responses() {
+  use serde_json::json;
+  use std::io::Write;
+  with_notebook_worker(|stream, read| {
+    // Multiple requests in one write and a split request must both work.
+    stream.write_all(b"invalid\n{\"id\":\"one\",").unwrap();
+    assert!(read()["error"].is_string());
+    writeln!(stream, r#""code":"f[x_] := x^2;\nPrint[\"λ\"]; f[9]"}}"#)
+      .unwrap();
+    let first = read();
+    assert_eq!(first["id"], "one");
+    assert_eq!(first["outputs"][0]["kind"], "print");
+    assert_eq!(first["outputs"][0]["data"].as_str().unwrap().trim(), "λ");
+    assert_eq!(first["outputs"][1]["data"], "81");
+    for (id, code) in [
+      ("two", "{%, f[4], $Line}"),
+      ("hidden", "f[3];"),
+      ("syntax", "1 + ["),
+      ("plot", "Plot[x^2,{x,-1,1}]"),
+      ("text", "f[7]"),
+      ("lines", "2 + 2\nf[2];\nf[8]"),
+      ("warnings", "1/0"),
+    ] {
+      writeln!(stream, "{}", json!({"id": id, "code": code})).unwrap();
+    }
+    let second = read();
+    assert_eq!(second["id"], "two");
+    assert_eq!(second["outputs"][0]["data"], "{81, 16, 2}");
+    let hidden = read();
+    assert_eq!(hidden["id"], "hidden");
+    assert_eq!(hidden["outputs"], json!([]));
+    let syntax = read();
+    assert_eq!(syntax["id"], "syntax");
+    assert!(syntax["error"].is_string());
+    let plot = read();
+    assert_eq!(plot["outputs"][0]["kind"], "svg");
+    assert!(
+      plot["outputs"][0]["data"]
+        .as_str()
+        .unwrap()
+        .contains("<svg")
+    );
+    let text = read();
+    assert_eq!(text["outputs"], json!([{"kind":"text","data":"49"}]));
+    let lines = read();
+    assert_eq!(
+      lines["outputs"],
+      json!([
+        {"kind":"text","data":"4"},
+        {"kind":"text","data":"64"}
+      ])
+    );
+    let warnings = read();
+    assert_eq!(warnings["outputs"][0]["kind"], "message");
+    assert_eq!(warnings["outputs"][1]["data"], "ComplexInfinity");
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sub = folder.join("tests");
+    for (code, expected) in [
+      (r#"FileExistsQ["cli_tests.rs"]"#, "True"),
+      ("SetDirectory[NotebookDirectory[]]; 1", "1"),
+      ("Directory[] === NotebookDirectory[]", "True"),
+    ] {
+      writeln!(
       stream,
       "{}",
       json!({
@@ -123,12 +139,54 @@ fn notebook_worker_preserves_state_and_frames_responses() {
       })
     )
     .unwrap();
-    assert_eq!(read()["outputs"][0]["data"], expected);
-  }
-  stream.shutdown(Shutdown::Write).unwrap();
-  let output = child.wait_with_output().unwrap();
-  assert!(output.status.success());
-  assert!(output.stdout.is_empty() && output.stderr.is_empty());
+      assert_eq!(read()["outputs"][0]["data"], expected);
+    }
+  });
+}
+
+#[test]
+fn notebook_worker_updates_sliders_without_advancing_history() {
+  use serde_json::{Value, json};
+  use std::io::Write;
+  with_notebook_worker(|stream, read| {
+    let mut request = |frame: Value| {
+      writeln!(stream, "{frame}").unwrap();
+      let response = read();
+      assert_eq!(response["id"], frame["id"]);
+      response
+    };
+    let first = request(
+      json!({"id":"one","code":"f[x_] := x^2; Manipulate[f[n]+b, {{n,3},1,10,1}, {b,0,4,1}]","controlOwner":"input"}),
+    );
+    let item = &first["outputs"][0];
+    assert_eq!(item["kind"], "manipulate", "{first}");
+    assert_eq!(item["data"]["initial"]["data"], "9");
+    assert_eq!(item["data"]["controls"].as_array().unwrap().len(), 2);
+    let widget = &item["data"]["widget"];
+    for bad in [json!([3]), json!([3, 18])] {
+      assert!(
+        request(json!({"id":"bad","widget":widget,"values":bad}))["error"]
+          .is_string()
+      );
+    }
+    let second = request(json!({"id":"redraw","widget":widget,"values":[4,1]}));
+    assert_eq!(second["frame"], json!({"kind":"text","data":"17"}));
+    let history = request(
+      json!({"id":"two","code":"{Head[%], $Line, ValueQ[n], ValueQ[b]}"}),
+    );
+    assert_eq!(
+      history["outputs"][0]["data"],
+      "{Manipulate, 2, False, False}"
+    );
+    let plot = request(
+      json!({"id":"three","code":"Manipulate[Plot[x^n, {x,0,1}],{n,1,5,1}]","controlOwner":"input"}),
+    );
+    assert_eq!(plot["outputs"][0]["data"]["initial"]["kind"], "svg");
+    assert!(
+      request(json!({"id":"expired","widget":widget,"values":[4,1]}))["error"]
+        .is_string()
+    );
+  });
 }
 
 fn run_eval(args: &[&str]) -> (String, String, bool) {

@@ -478,6 +478,11 @@ thread_local! {
 /// Stash an evaluated expression so subsequent `%` / `Out[]` references
 /// can resolve to it. Called from `interpret_with_stdout` after success.
 fn set_last_output(expr: syntax::Expr) {
+  // Redrawing a control is not a new user evaluation. Preserve both the
+  // current cell's Out[n] and the last output that % refers to.
+  if in_manipulate_frame() {
+    return;
+  }
   let line = current_line();
   if line_numbering_enabled() && line > 0 {
     OUTPUT_HISTORY.with(|c| c.borrow_mut().insert(line, expr.clone()));
