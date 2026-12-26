@@ -2869,6 +2869,48 @@ mod literal_sequence_splices_first {
   use super::*;
 
   #[test]
+  fn a_literal_sequence_bound_by_one_blank_is_one_expression() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "(a -> Sequence[1, 2]) /. Rule[k_, v_] :> HoldComplete[h[v], {v}, v]"
+      )
+      .unwrap(),
+      "HoldComplete[h[Sequence[1, 2]], {Sequence[1, 2]}, Sequence[1, 2]]"
+    );
+    assert_eq!(
+      interpret("SetAttributes[g, SequenceHold]; (a -> Sequence[1, 2]) /. Rule[k_, v_] :> g[k, v]").unwrap(),
+      "g[a, Sequence[1, 2]]"
+    );
+    assert_eq!(
+      interpret("With[{x = Sequence[1, 2]}, HoldComplete[x]]").unwrap(),
+      "HoldComplete[Sequence[1, 2]]"
+    );
+  }
+
+  #[test]
+  fn a_sequence_pattern_inserts_its_argument_span_even_inside_hold_complete() {
+    clear_state();
+    assert_eq!(
+      interpret("f[1, 2] /. f[x__] :> HoldComplete[h[x], {x}, x]").unwrap(),
+      "HoldComplete[h[1, 2], {1, 2}, 1, 2]"
+    );
+    assert_eq!(
+      interpret("f[x___] := HoldComplete[x]; {f[], f[1, 2]}").unwrap(),
+      "{HoldComplete[], HoldComplete[1, 2]}"
+    );
+  }
+
+  #[test]
+  fn a_rule_value_can_be_stored_in_a_delayed_association_entry() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"d = <||>; ("After" -> Sequence[c, ___?q]) /. _[k_String, v_] :> SetDelayed[d[k], v]; SequencePosition[{c}, {d["After"]}]"#).unwrap(),
+      "{{1, 1}}"
+    );
+  }
+
+  #[test]
   fn splices_through_hold() {
     assert_eq!(
       interpret("Hold[a, Sequence[b, c], d]").unwrap(),
