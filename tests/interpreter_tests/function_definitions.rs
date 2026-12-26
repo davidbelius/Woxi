@@ -6737,6 +6737,34 @@ mod an_assignment_consults_the_right_hand_sides_upvalues {
   use super::*;
 
   #[test]
+  fn defining_a_delayed_upvalue_does_not_run_existing_downvalues() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "seen = 0; upIC[f_, o___] := (seen = seen + 1; -1); \
+         upIC /: SetDelayed[k_, upIC[v_, o___]] := (k := held[v]); \
+         tpl := upIC[1, 2]; {tpl, seen}"
+      )
+      .unwrap(),
+      "{held[1], 0}"
+    );
+  }
+
+  #[test]
+  fn held_literals_are_matched_without_side_effects() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"bump := ++n; n = 0; SetAttributes[wrapper, HoldAll];
+           marker /: wrapper[marker, bump] := "held";
+           {n, wrapper[marker, bump], n}"#
+      )
+      .unwrap(),
+      "{0, held, 0}"
+    );
+  }
+
+  #[test]
   fn a_set_delayed_upvalue_claims_the_definition() {
     clear_state();
     assert_eq!(

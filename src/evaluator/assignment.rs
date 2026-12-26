@@ -2062,6 +2062,18 @@ pub(crate) fn lhs_slot_is_held(head: &str, index: usize) -> bool {
     || (index > 0 && has(A::HoldRest))
 }
 
+/// Held slots must preserve the original syntax even when an argument
+/// contains a pattern. In particular, evaluating the right-hand side of a
+/// SetDelayed upvalue here would run the tagged head's existing definitions.
+fn structural_slot(head: &str, index: usize, param: &str, arg: &Expr) -> Expr {
+  let pattern = if lhs_slot_is_held(head, index) {
+    arg.clone()
+  } else {
+    normalize_structural_pattern(arg)
+  };
+  call("__StructuralPattern__", vec![id_expr(param), pattern])
+}
+
 /// Normalize a structural pattern by evaluating it with placeholder variables.
 /// E.g., `1/x_` (BinaryOp Divide) → `Power[x_, -1]` (canonical form).
 fn normalize_structural_pattern(pattern: &Expr) -> Expr {
@@ -3624,14 +3636,11 @@ fn downvalue_arg_info(
             // the pattern AST in a __StructuralPattern__ marker for dispatch-time matching.
             // A held slot keeps the pattern exactly as written.
             let param_name = format!("__sp{i}");
-            let normalized = if lhs_slot_is_held(func_name, i) {
-              arg.clone()
-            } else {
-              normalize_structural_pattern(arg)
-            };
-            conditions.push(Some(call(
-              "__StructuralPattern__",
-              vec![Expr::Identifier(param_name.clone()), normalized],
+            conditions.push(Some(structural_slot(
+              func_name,
+              i,
+              &param_name,
+              arg,
             )));
             params.push(param_name);
             // A sequence pattern (`___`) spans however many arguments it
@@ -6704,12 +6713,11 @@ pub fn tag_set_delayed_ast(
             // the pattern itself so dispatch matches against it and binds
             // its variables; without it the slot would accept anything and
             // the rule would claim every `Set`.
-            conditions.push(Some(call(
-              "__StructuralPattern__",
-              vec![
-                Expr::Identifier(param_name.clone()),
-                normalize_structural_pattern(arg),
-              ],
+            conditions.push(Some(structural_slot(
+              &outer_func,
+              i,
+              &param_name,
+              arg,
             )));
           } else {
             // A bare `_` — no constraint to record.
@@ -6722,13 +6730,18 @@ pub fn tag_set_delayed_ast(
         }
         heads.push(head);
       } else {
-        // Literal argument — must match exactly via SameQ
+        // A held literal has to match syntactically too. A SameQ guard
+        // would evaluate it on every call.
         let param_name = format!("_up{i}");
-        let eval_arg = evaluate_expr_to_expr(arg)?;
-        conditions.push(Some(Expr::Comparison {
-          operands: vec![Expr::Identifier(param_name.clone()), eval_arg],
-          operators: vec![ComparisonOp::SameQ],
-        }));
+        let condition = if lhs_slot_is_held(&outer_func, i) {
+          structural_slot(&outer_func, i, &param_name, arg)
+        } else {
+          Expr::Comparison {
+            operands: vec![id_expr(&param_name), evaluate_expr_to_expr(arg)?],
+            operators: vec![ComparisonOp::SameQ],
+          }
+        };
+        conditions.push(Some(condition));
         params.push(param_name);
         defaults.push(None);
         heads.push(None);
