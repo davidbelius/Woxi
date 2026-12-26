@@ -70,7 +70,7 @@ impl Writer {
     match expr {
       Expr::String(s) => self.quoted(&format!("'{s}'")),
       Expr::Integer(n) if i64::try_from(*n).is_ok() => {
-        self.text.push_str(&n.to_string())
+        self.text.push_str(&n.to_string());
       }
       Expr::Integer(n) => self.quoted(&n.to_string()),
       Expr::BigInteger(n) => self.quoted(&n.to_string()),
@@ -78,7 +78,7 @@ impl Writer {
       Expr::BigFloat(digits, _) => self.quoted(digits),
       Expr::List(items) => self.application(&id_expr("List"), items, depth)?,
       Expr::CurriedCall { func, args } => {
-        self.application(func, args, depth)?
+        self.application(func, args, depth)?;
       }
       Expr::Identifier(name) | Expr::Constant(name)
         if !matches!(name.as_str(), "Infinity" | "ComplexInfinity" | "I") =>
@@ -93,7 +93,7 @@ impl Writer {
       Expr::FunctionCall { name, args }
         if name != "Plus" && name != "Times" =>
       {
-        self.application(&id_expr(name), args, depth)?
+        self.application(&id_expr(name), args, depth)?;
       }
       Expr::Image { .. } | Expr::Graphics { .. } => return None,
       _ => {
@@ -107,7 +107,7 @@ impl Writer {
           match decompose_expr(expr) {
             ExprForm::Atom(name) => self.quoted(&display_name(&name)),
             ExprForm::Composite { head, children } => {
-              self.application(&id_expr(&head), &children, depth)?
+              self.application(&id_expr(&head), &children, depth)?;
             }
           }
         }
