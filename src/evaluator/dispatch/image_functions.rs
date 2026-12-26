@@ -478,7 +478,9 @@ fn import_svg(path: &str, is_url: bool) -> Result<Expr, InterpreterError> {
     ));
     return Ok(fail_expr());
   }
-  let svg = import_read_text(path, is_url)?;
+  let Some(svg) = import_read_text(path, is_url)? else {
+    return Ok(fail_expr());
+  };
   Ok(crate::graphics_result(svg))
 }
 
@@ -558,16 +560,20 @@ fn import_pdf_element(
 fn import_read_text(
   path: &str,
   is_url: bool,
-) -> Result<String, InterpreterError> {
+) -> Result<Option<String>, InterpreterError> {
   if is_url {
-    crate::functions::xlsx_ast::download_url(path)
-      .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    Ok(
+      crate::functions::http_ast::fetch_url_for_import(path)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+    )
   } else {
-    std::fs::read_to_string(crate::vfs::resolve(path)).map_err(|e| {
-      InterpreterError::EvaluationError(format!(
-        "Import: cannot open \"{path}\": {e}"
-      ))
-    })
+    std::fs::read_to_string(crate::vfs::resolve(path))
+      .map(Some)
+      .map_err(|e| {
+        InterpreterError::EvaluationError(format!(
+          "Import: cannot open \"{path}\": {e}"
+        ))
+      })
   }
 }
 
@@ -579,7 +585,9 @@ fn import_json(
   is_url: bool,
   raw: bool,
 ) -> Result<Expr, InterpreterError> {
-  let content = import_read_text(path, is_url)?;
+  let Some(content) = import_read_text(path, is_url)? else {
+    return Ok(fail_expr());
+  };
   Ok(match serde_json::from_str::<serde_json::Value>(&content) {
     Ok(value) => json_value_to_expr(&value, raw),
     Err(_) => fail_expr(),
@@ -2090,14 +2098,13 @@ pub fn dispatch_image_functions(
         #[cfg(not(target_arch = "wasm32"))]
         {
           if ext == "txt" {
-            return Some(crate::functions::xlsx_ast::download_url(&path).map(
-              |bytes| {
-                let content = String::from_utf8_lossy(&bytes).into_owned();
+            return Some(import_read_text(&path, true).map(|content| {
+              content.map_or_else(fail_expr, |s| {
                 Expr::String(crate::functions::txt_ast::strip_trailing_newline(
-                  content,
+                  s,
                 ))
-              },
-            ));
+              })
+            }));
           }
           if matches!(ext.as_str(), "xlsx" | "xls" | "xlsb" | "ods") {
             return Some(crate::functions::xlsx_ast::xlsx_import_from_url(
@@ -2105,11 +2112,12 @@ pub fn dispatch_image_functions(
             ));
           }
           if ext == "root" {
-            return Some(
-              crate::functions::xlsx_ast::download_url(&path).and_then(
-                |bytes| crate::functions::root_ast::root_import_bytes(&bytes),
-              ),
-            );
+            let Some(bytes) =
+              crate::functions::http_ast::fetch_url_for_import(&path)
+            else {
+              return Some(Ok(fail_expr()));
+            };
+            return Some(crate::functions::root_ast::root_import_bytes(&bytes));
           }
         }
         // Anything else is read like a file of the same name: the body is
@@ -2118,7 +2126,7 @@ pub fn dispatch_image_functions(
         #[cfg(not(target_arch = "wasm32"))]
         {
           let Some(bytes) =
-            crate::functions::xlsx_ast::fetch_url_for_import(&path)
+            crate::functions::http_ast::fetch_url_for_import(&path)
           else {
             return Some(Ok(fail_expr()));
           };
@@ -2340,11 +2348,12 @@ pub fn dispatch_image_functions(
         #[cfg(not(target_arch = "wasm32"))]
         {
           if is_url {
-            return Some(
-              crate::functions::xlsx_ast::download_url(&path).and_then(
-                |bytes| crate::functions::root_ast::root_import_bytes(&bytes),
-              ),
-            );
+            let Some(bytes) =
+              crate::functions::http_ast::fetch_url_for_import(&path)
+            else {
+              return Some(Ok(fail_expr()));
+            };
+            return Some(crate::functions::root_ast::root_import_bytes(&bytes));
           }
           return Some(crate::functions::root_ast::root_import_file(&path));
         }
@@ -2367,13 +2376,14 @@ pub fn dispatch_image_functions(
           {
             let elems: &[Expr] = if is_root_fmt { &items[1..] } else { items };
             if is_url {
+              let Some(bytes) =
+                crate::functions::http_ast::fetch_url_for_import(&path)
+              else {
+                return Some(Ok(fail_expr()));
+              };
               return Some(
-                crate::functions::xlsx_ast::download_url(&path).and_then(
-                  |bytes| {
-                    crate::functions::root_ast::root_import_bytes_element(
-                      &bytes, elems,
-                    )
-                  },
+                crate::functions::root_ast::root_import_bytes_element(
+                  &bytes, elems,
                 ),
               );
             }
@@ -2504,20 +2514,10 @@ pub fn dispatch_image_functions(
         };
         #[cfg(not(target_arch = "wasm32"))]
         {
-          let content = if is_url {
-            match crate::functions::xlsx_ast::download_url(&path) {
-              Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-              Err(e) => return Some(Err(e)),
-            }
-          } else {
-            match std::fs::read_to_string(crate::vfs::resolve(&path)) {
-              Ok(s) => s,
-              Err(e) => {
-                return Some(Err(InterpreterError::EvaluationError(format!(
-                  "Import: cannot open \"{path}\": {e}"
-                ))));
-              }
-            }
+          let content = match import_read_text(&path, is_url) {
+            Ok(Some(s)) => s,
+            Ok(None) => return Some(Ok(fail_expr())),
+            Err(e) => return Some(Err(e)),
           };
           match crate::functions::txt_ast::import_element(&content, &element) {
             Some(expr) => return Some(Ok(expr)),

@@ -90,46 +90,6 @@ fn collect_sheets<RS: std::io::Read + std::io::Seek>(
   Ok((names, sheets))
 }
 
-/// Fetch the raw bytes at a URL via `curl`. Shared by the txt and xlsx
-/// URL-import paths so both failure modes and the command-line flags stay
-/// consistent.
-pub fn download_url(url: &str) -> Result<Vec<u8>, InterpreterError> {
-  let output = std::process::Command::new("curl")
-    .args(["-fsSL", "--max-time", "30", url])
-    .output()
-    .map_err(|e| {
-      InterpreterError::EvaluationError(format!(
-        "Import: failed to run curl: {e}"
-      ))
-    })?;
-  if !output.status.success() {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    return Err(InterpreterError::EvaluationError(format!(
-      "Import: failed to download \"{}\": {}",
-      url,
-      stderr.trim()
-    )));
-  }
-  Ok(output.stdout)
-}
-
-/// The body at a URL the way `Import` sees it: whatever the server sends,
-/// an HTTP error page included. `None` (after `Import::nfurl`, as
-/// wolframscript reports it) when nothing could be retrieved.
-pub fn fetch_url_for_import(url: &str) -> Option<Vec<u8>> {
-  let output = std::process::Command::new("curl")
-    .args(["-sSL", "--max-time", "30", url])
-    .output()
-    .ok()
-    .filter(|o| o.status.success() && !o.stdout.is_empty());
-  if output.is_none() {
-    crate::emit_message(&format!(
-      "Import::nfurl: Unable to retrieve data from {url}. Consult Internal`$LastInternalFailure for potential information."
-    ));
-  }
-  output.map(|o| o.stdout)
-}
-
 /// Import an xlsx/xls/xlsb/ods file with an optional element selector.
 ///
 /// Supported element forms:
@@ -150,7 +110,9 @@ pub fn xlsx_import_from_url(
   url: &str,
   element: Option<&Expr>,
 ) -> Result<Expr, InterpreterError> {
-  let bytes = download_url(url)?;
+  let Some(bytes) = super::http_ast::fetch_url_for_import(url) else {
+    return Ok(fail_expr());
+  };
   let (names, sheets) = load_sheets_from_bytes(bytes, url)?;
   select_element(names, sheets, element)
 }
