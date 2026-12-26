@@ -2334,27 +2334,28 @@ pub(crate) fn clear_upvalues_of(sym: &str) {
 /// Remove the rules for `MakeBoxes` tagged on `sym` (`of_boxes`) or all
 /// others.
 fn clear_tagged_rules_of(sym: &str, of_boxes: bool) {
+  remove_tagged_rules(sym, |(outer, ..)| (outer == "MakeBoxes") == of_boxes);
+}
+
+fn remove_tagged_rules(
+  sym: &str,
+  remove: impl Fn(&super::symbol_values::UpValue) -> bool,
+) {
   let up_defs = crate::UPVALUES.with(|m| {
     let mut map = m.borrow_mut();
     let Some(rules) = map.remove(sym) else {
       return Vec::new();
     };
-    let (removed, kept): (Vec<_>, Vec<_>) = rules
-      .into_iter()
-      .partition(|(outer, ..)| (outer == "MakeBoxes") == of_boxes);
+    let (removed, kept): (Vec<_>, Vec<_>) = rules.into_iter().partition(remove);
     if !kept.is_empty() {
       map.insert(sym.to_string(), kept);
     }
     removed
   });
-  for (outer_func, params, _, _, _, body, ..) in &up_defs {
-    let body_str = expr_to_string(body);
+  for (outer_func, removed, ..) in &up_defs {
     crate::FUNC_DEFS.with(|m| {
       if let Some(entry) = m.borrow_mut().get_mut(outer_func) {
-        entry.retain(|rule| {
-          let (p, _, _, _, _, b) = rule.parts();
-          !(p == params && expr_to_string(b) == body_str)
-        });
+        entry.retain(|rule| !rule.mirrors(removed));
       }
     });
   }
@@ -6787,33 +6788,27 @@ pub fn tag_set_delayed_ast(
   }
 
   blank_types.resize(params.len(), 1);
-  // The copy under the outer head, where the rule is looked up.
-  let position = super::stored_rule::insert_down_value(
-    &outer_func,
-    StoredRule::new((
-      params.clone(),
-      conditions.clone(),
-      defaults.clone(),
-      heads.clone(),
-      blank_types,
-      final_body.clone(),
-    )),
-    false,
-  );
-  // Whether the copy of an up value comes after the new one's.
+  // The tag and the outer head share the same compiled rule.
+  let compiled = StoredRule::new((
+    params,
+    conditions,
+    defaults,
+    heads,
+    blank_types,
+    final_body,
+  ));
+  let position =
+    super::stored_rule::insert_down_value(&outer_func, compiled.clone(), false);
   let is_later = |other: &super::symbol_values::UpValue| {
-    let (func, params, _, _, _, body, ..) = other;
-    *func == outer_func && {
-      let body = expr_to_string(body);
-      crate::FUNC_DEFS.with(|m| {
+    other.0 == outer_func
+      && crate::FUNC_DEFS.with(|m| {
         m.borrow().get(&outer_func).is_some_and(|rules| {
           rules[position + 1..]
             .iter()
             .take_while(|rule| rule.is_up_value())
-            .any(|rule| rule.0 == *params && expr_to_string(&rule.5) == body)
+            .any(|rule| rule.mirrors(&other.1))
         })
       })
-    }
   };
 
   // Store in UPVALUES for introspection and cleanup, in the same order.
@@ -6827,20 +6822,14 @@ pub fn tag_set_delayed_ast(
     let entry = defs.entry(tag_name).or_insert_with(Vec::new);
     let new = (
       outer_func.clone(),
-      params,
-      conditions,
-      defaults,
-      heads,
-      final_body,
+      compiled,
       original_lhs.clone(),
       original_body,
       !evaluate_rhs,
     );
-    if let Some(pos) =
-      entry.iter().position(|(_, _, _, _, _, _, orig_lhs, ..)| {
-        pattern_canonical_string(orig_lhs) == lhs_str
-      })
-    {
+    if let Some(pos) = entry.iter().position(|(_, _, orig_lhs, ..)| {
+      pattern_canonical_string(orig_lhs) == lhs_str
+    }) {
       entry[pos] = new;
     } else {
       let at = entry.iter().position(is_later).unwrap_or(entry.len());
@@ -6872,57 +6861,10 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
     ));
   };
 
-  let outer_func = match lhs {
-    Expr::FunctionCall { name, .. } => name.clone(),
-    Expr::CurriedCall { func, .. } => {
-      if let Expr::FunctionCall { name, .. } = func.as_ref() {
-        name.clone()
-      } else {
-        return Ok(null_expr());
-      }
-    }
-    _ => return Ok(null_expr()),
-  };
-
-  let lhs_str = expr_to_string(lhs);
-
-  // Remove matching entries from UPVALUES
-  let removed = crate::UPVALUES.with(|m| {
-    let mut defs = m.borrow_mut();
-    let mut removed_entries = Vec::new();
-    if let Some(entry) = defs.get_mut(&tag_name) {
-      entry.retain(
-        |(_of, rule_params, _conds, _defaults, _heads, body, orig_lhs, ..)| {
-          let orig_lhs_str = expr_to_string(orig_lhs);
-          if orig_lhs_str == lhs_str {
-            removed_entries.push((rule_params.clone(), expr_to_string(body)));
-            false
-          } else {
-            true
-          }
-        },
-      );
-      if entry.is_empty() {
-        defs.remove(&tag_name);
-      }
-    }
-    removed_entries
+  let lhs_key = pattern_canonical_string(lhs);
+  remove_tagged_rules(&tag_name, |(_, _, original, ..)| {
+    pattern_canonical_string(original) == lhs_key
   });
-
-  // Also remove from FUNC_DEFS
-  if !removed.is_empty() {
-    crate::FUNC_DEFS.with(|m| {
-      if let Some(entry) = m.borrow_mut().get_mut(&outer_func) {
-        for (params, body_str) in &removed {
-          entry.retain(|rule| {
-            let (p, _, _, _, _, b) = rule.parts();
-            !(p == params && expr_to_string(b) == *body_str)
-          });
-        }
-      }
-    });
-  }
-
   Ok(null_expr())
 }
 

@@ -27,7 +27,7 @@ const MAGIC: &[u8] = b"(*This is a Woxi binary dump file. \
 It can be loaded with Get.*)\n";
 
 /// Raise whenever the encoding or one of the encoded types changes.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// The bytes written so far. Every name is written once, and referred to by
 /// its number afterwards.
@@ -259,8 +259,8 @@ macro_rules! saved_tuple {
 saved_tuple!(A, B);
 saved_tuple!(A, B, C);
 saved_tuple!(A, B, C, D);
+saved_tuple!(A, B, C, D, E);
 saved_tuple!(A, B, C, D, E, F);
-saved_tuple!(A, B, C, D, E, F, G, H, I);
 
 /// Implements [`Saved`] for a struct, field by field.
 macro_rules! saved_struct {

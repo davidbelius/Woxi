@@ -108,6 +108,13 @@ impl StoredRule {
     self.written.is_none()
   }
 
+  /// Dispatch indexes an upvalue by its full pattern within the upvalue
+  /// prefix. Use that same identity for lookup and removal. Parameter names
+  /// and the result alone cannot distinguish e.g. p[a] and p[b].
+  pub(crate) fn mirrors(&self, upvalue: &Self) -> bool {
+    self.is_up_value() && self.has_same_lhs(upvalue)
+  }
+
   pub(crate) fn parts(&self) -> &RuleParts {
     &self.parts
   }
