@@ -1083,6 +1083,36 @@ mod pattern_matching {
     use super::*;
 
     #[test]
+    fn held_compound_expression_matches_in_either_spelling() {
+      assert_eq!(
+        interpret("MatchQ[Hold[CompoundExpression[q,r]], Hold[x_;y_]]")
+          .unwrap(),
+        "True"
+      );
+      assert_eq!(
+        interpret(
+          "MatchQ[Hold[x=y;], Hold[CompoundExpression[Set[a_,b_],Null]]]"
+        )
+        .unwrap(),
+        "True"
+      );
+      assert_eq!(
+        interpret(
+          "Replace[Hold[a;b;c], Hold[CompoundExpression[x__]] :> Hold[x]]"
+        )
+        .unwrap(),
+        "Hold[a, b, c]"
+      );
+      assert_eq!(
+        interpret(
+          "Replace[Hold[a;], Hold[CompoundExpression[x__]] :> Hold[x]]"
+        )
+        .unwrap(),
+        "Hold[a, Null]"
+      );
+    }
+
+    #[test]
     fn power_pattern_matches_all() {
       // x^n_ matches any power of x, binding n to the exponent
       assert_eq!(
