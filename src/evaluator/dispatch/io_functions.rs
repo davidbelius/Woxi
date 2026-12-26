@@ -3466,21 +3466,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         }
       };
 
-      // Build base URL from parts
-      let mut url = if parts.is_empty() {
-        String::new()
-      } else {
-        let base = parts[0].trim_end_matches('/').to_string();
-        let mut result = base;
-        for part in &parts[1..] {
-          let segment = part.trim_matches('/');
-          if !segment.is_empty() {
-            result.push('/');
-            result.push_str(segment);
-          }
-        }
-        result
-      };
+      let mut url = build_url_path(&parts);
 
       // Add query parameters
       if args.len() == 2 {
@@ -5532,11 +5518,68 @@ fn export_string_json(
   }
 }
 
-/// Serialize an expression to CSV (or TSV when `sep` is `\t`).
-/// A list-of-lists is rendered one row per inner list; a flat list is
-/// rendered one element per row. Other expressions become a single row.
-/// Each row is terminated with a newline (Wolfram's `ExportString` always
-/// emits a trailing newline after the last record).
+/// The first part is a URL. Later parts are path components, with literal
+/// slashes denoting boundaries. Preserve root, authority and trailing slashes
+/// even when a component is empty (as it is in URLParse["/", "Path"]).
+fn build_url_path(parts: &[String]) -> String {
+  use crate::functions::string_ast::{ByteCharset, percent_encode_with};
+  let Some((base, rest)) = parts.split_first() else {
+    return String::new();
+  };
+  let (scheme, body) = match base.split_once(':') {
+    Some((scheme, body)) if !scheme.contains('/') => {
+      (&base[..=scheme.len()], body)
+    }
+    _ => ("", base.as_str()),
+  };
+  // An empty authority disappears, except for a file URL. A nonempty
+  // one stays distinct from a path beginning with a slash.
+  let mut result = scheme.to_string();
+  let mut path = body;
+  if let Some(after) = body.strip_prefix("//") {
+    if !after.is_empty() && !after.starts_with('/') {
+      let end = after.find('/').unwrap_or(after.len());
+      result.push_str(&body[..end + 2]);
+      path = &after[end..];
+    } else {
+      if scheme == "file:" {
+        result.push_str("//");
+      }
+      path = after;
+    }
+  }
+  if rest.is_empty() {
+    result.push_str(path);
+    return result;
+  }
+  let mut raw = path.to_string();
+  for part in rest {
+    for segment in part.split('/') {
+      raw.push('/');
+      raw.push_str(&percent_encode_with(segment, ByteCharset::Utf8));
+    }
+  }
+  // Joining at the root can produce a network-path reference (//host).
+  // It is significant when a decoded absolute path follows the root.
+  let root =
+    !scheme.is_empty() && !path.is_empty() && path.trim_matches('/').is_empty();
+  let double_slash =
+    raw.starts_with("//") && !raw.starts_with("///") && raw.len() > 2;
+  if (result == scheme || result == "file://")
+    && (root || double_slash && (!scheme.is_empty() || !body.starts_with("//")))
+  {
+    result.push('/');
+  }
+  let mut slash = false;
+  for c in raw.chars() {
+    if c != '/' || !slash {
+      result.push(c);
+    }
+    slash = c == '/';
+  }
+  result
+}
+
 /// Assemble the `URLParse` parts of an association back into a URL.
 ///
 /// A `Domain` (or an absolute `Path` under a scheme, as in `file:///tmp/f`)
@@ -5981,6 +6024,11 @@ fn csv_table_rows(rows: &[Expr], sep: char) -> Option<Vec<String>> {
   )
 }
 
+/// Serialize an expression to CSV (or TSV when `sep` is `\t`).
+/// A list-of-lists is rendered one row per inner list; a flat list is
+/// rendered one element per row. Other expressions become a single row.
+/// Each row is terminated with a newline (Wolfram's `ExportString` always
+/// emits a trailing newline after the last record).
 fn export_string_csv(
   expr: &Expr,
   sep: char,

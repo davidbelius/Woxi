@@ -5128,6 +5128,60 @@ mod url_build {
   use super::*;
 
   #[test]
+  fn root_and_directory_paths_preserve_boundaries() {
+    assert_eq!(
+      interpret(r#"URLBuild[URLParse["/", "Path"]]"#).unwrap(),
+      "/"
+    );
+    assert_eq!(
+      interpret(r#"URLBuild["https://example.com/"]"#).unwrap(),
+      "https://example.com/"
+    );
+    assert_eq!(
+      interpret(r#"URLBuild[{"", "a", "", "b", ""}]"#).unwrap(),
+      "/a/b/"
+    );
+    assert_eq!(
+      interpret(r#"URLBuild[{"https://example.com/", "/a b/", "x?#"}]"#)
+        .unwrap(),
+      "https://example.com/a%20b/x%3F%23"
+    );
+    assert_eq!(
+      interpret(r#"URLBuild[{"", ""}, {"q" -> "a"}]"#).unwrap(),
+      "/?q=a"
+    );
+  }
+
+  #[test]
+  fn file_urls_keep_the_empty_authority() {
+    assert_eq!(
+      interpret(r#"URLBuild[{"file:///", "tmp", "a/b/"}]"#).unwrap(),
+      "file:////tmp/a/b/"
+    );
+    assert_eq!(
+      interpret(r#"URLBuild[{"file:///tmp/", "a"}]"#).unwrap(),
+      "file:///tmp/a"
+    );
+    assert_eq!(
+      interpret(r#"URLBuild[{"https:///tmp/", "a"}]"#).unwrap(),
+      "https:/tmp/a"
+    );
+  }
+
+  #[test]
+  fn a_decoded_absolute_path_can_follow_the_root_segment() {
+    assert_eq!(
+      interpret(r#"URLBuild[URLParse["/%2Ftmp%2Ffoo%20bar.wln","Path"]]"#)
+        .unwrap(),
+      "//tmp/foo%20bar.wln"
+    );
+    assert_eq!(
+      interpret(r#"URLBuild[{"folder", "%2Ffoo"}]"#).unwrap(),
+      "folder/%252Ffoo"
+    );
+  }
+
+  #[test]
   fn passthrough_string() {
     assert_eq!(
       interpret(r#"URLBuild["https://example.com"]"#).unwrap(),
