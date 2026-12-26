@@ -238,10 +238,34 @@ impl WoxiRegex {
     text: &'t str,
     start: usize,
   ) -> Option<Captures<'t>> {
+    self.search_captures(text, start, None)
+  }
+
+  /// Test successive positions in one string. A search returning a later
+  /// match has already proved that the intervening positions cannot match.
+  /// Keep one lower bound per pattern, scoped to this scan of this string.
+  pub fn captures_here<'t>(
+    &self,
+    text: &'t str,
+    start: usize,
+    earliest: &mut usize,
+  ) -> Option<Captures<'t>> {
+    if start < *earliest {
+      return None;
+    }
+    self.search_captures(text, start, Some(earliest))
+  }
+
+  fn search_captures<'t>(
+    &self,
+    text: &'t str,
+    start: usize,
+    exact: Option<&mut usize>,
+  ) -> Option<Captures<'t>> {
     if start > text.len() {
       return None;
     }
-    match &self.engine {
+    let found = match &self.engine {
       Engine::Plain(re) => re.captures_at(text, start).map(|caps| Captures {
         text,
         groups: (0..caps.len())
@@ -250,16 +274,32 @@ impl WoxiRegex {
         names: self.names.clone(),
       }),
       Engine::Fancy(re) => {
-        let caps = re.captures_from_pos(text, start).ok().flatten()?;
-        Some(Captures {
-          text,
-          groups: (0..caps.len())
-            .map(|i| caps.get(i).map(|m| (m.start(), m.end())))
-            .collect(),
-          names: self.names.clone(),
-        })
+        // A backtracking limit is not proof that no later match exists.
+        re.captures_from_pos(text, start)
+          .ok()?
+          .map(|caps| Captures {
+            text,
+            groups: (0..caps.len())
+              .map(|i| caps.get(i).map(|m| (m.start(), m.end())))
+              .collect(),
+            names: self.names.clone(),
+          })
+      }
+    };
+    if let Some(earliest) = exact {
+      let next = found
+        .as_ref()
+        .and_then(|c| c.get(0))
+        .map_or(text.len() + 1, |m| m.start());
+      if next != start {
+        // \G depends on the search offset and \K resets the reported start.
+        if !self.as_str().contains(r"\G") && !self.as_str().contains(r"\K") {
+          *earliest = next;
+        }
+        return None;
       }
     }
+    found
   }
 
   /// The names of the capture groups, in order, `None` for unnamed ones.

@@ -973,6 +973,36 @@ mod string_split_regex {
 mod string_replace {
   use super::*;
 
+  #[test]
+  fn sparse_matches_keep_rule_order_captures_and_unicode_boundaries() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"{StringReplace["αabc 1 2", {RegularExpression["(?<=α)ab"] -> "Q", RegularExpression["(abc)"] -> "$1!", d:DigitCharacter :> "[" <> d <> "]"}],
+            StringReplace["xxyyfoo", {RegularExpression["yfoo"] :> "A", RegularExpression["xxy"] -> "B", "y" -> "C"}],
+            StringReplace["xyβ", RegularExpression["(?=β)"] -> "!"],
+            StringReplace["xyfooy", {RegularExpression["foo"] -> "Q", x:LetterCharacter :> ToUpperCase[x]}, 3]}"#
+      )
+      .unwrap(),
+      "{αQc [1] [2], BA, xy!β, XYQy}"
+    );
+  }
+
+  // A WLX template can have many kilobytes between escape tags. Scanning
+  // the entire remaining suffix again at every character was quadratic.
+  #[test]
+  fn delayed_regex_over_a_long_template() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"s = StringRepeat["<span>λ</span>", 512] <> "<Escape>abc</Escape>";
+           StringLength[StringReplace[s, RegularExpression["<Escape>((?:(?!<Escape>)[\\s\\S])*?)</Escape>"] :> "ok"]]"#
+      )
+      .unwrap(),
+      "7170"
+    );
+  }
+
   // Captures reach every node kind of the right-hand side, a curried head
   // `g[1][x, y]` and a part `{x, y}[[2]]` included (a rule built as
   // `(x___ ~~ # ~~ y___ :> #[x, y] &)["101"]` has a curried right side).
