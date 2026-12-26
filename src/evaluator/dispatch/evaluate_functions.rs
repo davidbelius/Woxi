@@ -839,6 +839,18 @@ fn distribute_args_to_params(
   })
 }
 
+/// An option or nested collection of options, as accepted by OptionsPattern.
+fn is_option_container(e: &Expr) -> bool {
+  match e {
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+    Expr::List(items) => items.iter().all(is_option_container),
+    Expr::FunctionCall { name, args } if name == "Sequence" => {
+      args.iter().all(is_option_container)
+    }
+    _ => false,
+  }
+}
+
 fn distribute_args_to_params_impl(
   args: &[Expr],
   params: &[String],
@@ -877,8 +889,21 @@ fn distribute_args_to_params_impl(
       return None;
     };
 
-    for count in min_count..=max_count {
+    // The last slot must take the entire remaining argument list.
+    let first = if param_idx + 1 == params.len() {
+      min_count.max(max_count)
+    } else {
+      min_count
+    };
+    let options = params[param_idx].starts_with("__opts");
+    for count in first..=max_count {
       let seq_args = &args[..count];
+      // Validate while backtracking: in f[children__, OptionsPattern[]]
+      // a non-option still belongs to children. Rejecting the first split
+      // after returning from here would discard the whole definition.
+      if options && !seq_args.iter().all(is_option_container) {
+        break;
+      }
       // Check head constraint
       if let Some(h) = head
         && !seq_args.iter().all(|a| {
@@ -17264,36 +17289,6 @@ fn apply_user_overloads(
         );
         let mut effective_args = match distribution {
           Some(dist) => {
-            // Validate OptionsPattern slots: every arg landing in an
-            // `__opts<i>` parameter must be a `Rule` / `RuleDelayed`, or
-            // an arbitrarily nested `List` / `Sequence` of those (e.g.
-            // `f[x, {n -> 4}]` and `f[x, {{{n -> 4}}}]` both bind a
-            // single option). Without this check `r[arg_., OptionsPattern
-            // [r]] := …` would accept `r[a, b]` (binding `__opts` to
-            // `b`), but wolframscript leaves that call unevaluated since
-            // `b` isn't an option container.
-            fn is_option_container(e: &Expr) -> bool {
-              match e {
-                Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
-                Expr::List(items) => items.iter().all(is_option_container),
-                Expr::FunctionCall { name, args } if name == "Sequence" => {
-                  args.iter().all(is_option_container)
-                }
-                _ => false,
-              }
-            }
-            let mut opts_ok = true;
-            for (i, param_args) in dist.iter().enumerate() {
-              if params[i].starts_with("__opts")
-                && !param_args.iter().all(is_option_container)
-              {
-                opts_ok = false;
-                break;
-              }
-            }
-            if !opts_ok {
-              continue;
-            }
             let mut eff = Vec::with_capacity(params.len());
             for (i, param_args) in dist.iter().enumerate() {
               if blank_types[i] >= 2 {

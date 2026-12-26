@@ -5668,6 +5668,52 @@ mod tested_pattern_with_a_default {
   }
 }
 
+mod sequence_before_options_pattern {
+  use super::*;
+
+  #[test]
+  fn options_pattern_retries_the_split_after_another_positional_argument() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"Options[f] = {"A" -> 0};
+           f[x__, OptionsPattern[]] := {{x}, OptionValue["A"]};
+           {f[1,2], f[1,2,"A"->3], f[1,2,{{"A"->3}}], f[1,"A"->3,"A"->4],
+            f[1,"A"->4,2,"A"->5]}"#
+      )
+      .unwrap(),
+      "{{{1, 2}, 0}, {{1, 2}, 3}, {{1, 2}, 3}, {{1}, 3}, {{1, A -> 4, 2}, 5}}"
+    );
+  }
+
+  #[test]
+  fn options_pattern_preserves_typed_sequence_constraints() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"g[x__String, OptionsPattern[{"A" -> 0}]] :=
+             StringJoin[x] <> ToString[OptionValue["A"]];
+           {g["a","b","A"->4], g["a","b"], g["a",1,"A"->0]}"#
+      )
+      .unwrap(),
+      "{ab4, ab0, g[a, 1, A -> 0]}"
+    );
+  }
+
+  #[test]
+  fn options_pattern_can_follow_an_empty_sequence() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Options[t]={a->42}; t[o___,OptionsPattern[]]:={{o},OptionValue[a]};
+                 {t[],t[a->1],t[1,2,a->3]}"
+      )
+      .unwrap(),
+      "{{{}, 42}, {{}, 1}, {{1, 2}, 3}}"
+    );
+  }
+}
+
 /// A named `OptionsPattern[]` binds the options it matched, so a function can
 /// pass them on whole (`f[opts : OptionsPattern[]] := g[opts]`). Issue #603.
 mod named_options_pattern {
