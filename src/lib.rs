@@ -3097,6 +3097,8 @@ pub fn clear_state() {
   // cleared session cannot inherit a server bound by an earlier one.
   functions::socket_ast::clear_sockets();
   #[cfg(not(target_arch = "wasm32"))]
+  evaluator::dispatch::io_functions::managed_process::clear();
+  #[cfg(not(target_arch = "wasm32"))]
   functions::paclet::clear_loaded_directories();
   unseed_rng();
   clear_captured_stdout();

@@ -2291,6 +2291,10 @@ pub fn builtin_default_options(func_name: &str) -> Vec<Expr> {
     body: Box::new(body),
   };
   match func_name {
+    "RunProcess" | "StartProcess" => vec![
+      make_rule("ProcessDirectory", id("Inherited")),
+      make_rule("ProcessEnvironment", id("Inherited")),
+    ],
     "Plot" => vec![
       make_rule("AlignmentPoint", id("Center")),
       make_rule("AspectRatio", pow(id("GoldenRatio"), Expr::Integer(-1))),

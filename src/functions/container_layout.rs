@@ -307,6 +307,8 @@ fn has_side_effects(expr: &Expr) -> bool {
     "WriteString",
     "Run",
     "RunProcess",
+    "StartProcess",
+    "KillProcess",
     "Pause",
     "Message",
     "Beep",

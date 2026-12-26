@@ -2519,7 +2519,7 @@ Bookmarks,"Option for bookmarked settings in Manipulate",✅,pure,7.0,2512
 SliceDensityPlot3D,"Density of a function of three variables on slice surfaces through a box",✅,pure,10.2,2512
 StringRepeat,"Repeats a string a number of times optionally truncated to a given length",✅,pure,10.1,2512
 BracketingBar,"Inert typeset form of absolute-value bars around its content",✅,pure,3.0,2514
-StartProcess,"",🚫,,10.0,2514
+StartProcess,"Start a program asynchronously with optional process directory and environment",✅,effectful,10.0,2514
 DivisorSum,"Applies a function to each divisor and sums the results",✅,pure,7.0,2519
 EdgeLabelStyle,"",🚫,,8.0,2519
 EllipticLog,"Symbol for elliptic logarithm function",✅,pure,1.0,2519
@@ -3350,14 +3350,14 @@ GraphRadius,"Minimum vertex eccentricity",✅,1,8.0,3378
 GroupMultiplicationTable,"Multiplication table as element indices in GroupElements order",✅,pure,8.0,3378
 HeatTransferPDEComponent,"",,,12.2,3378
 Icosahedron,"Regular icosahedron primitive consumed by Volume/SurfaceArea/RegionMeasure/RegionCentroid",✅,unevaluated,12.0,3378
-ProcessConnection,"",🚫,,10.0,3378
+ProcessConnection,"Get a managed process standard input or output or error stream",✅,effectful,10.0,3378
 SetPermissions,"",🚫,,10.2,3378
 VertexContract,"Merge a set of vertices of a graph into a single vertex",✅,pure,10.0,3378
 WindowClickSelect,"",🚫,,3.0,3378
 CellDynamicExpression,"",🚫,,8.0,3389
 CoxIngersollRossProcess,"",🚫,,9.0,3389
 FunctionCompile,"",🚫,,12.0,3389
-KillProcess,"",🚫,,10.0,3389
+KillProcess,"Stop a managed process and wait for it to exit",✅,effectful,10.0,3389
 LyapunovSolve,"Solves a.x + x.aT == c (3-arg Sylvester a.x + x.b == c) exactly for real numeric matrices; diagonal symbolic a gives Conjugate closed forms",✅,pure,8.0,3389
 NotebookPrint,"",🚫,,3.0,3389
 ObservableModelQ,"Whether a state-space model is observable",✅,pure,8.0,3389
@@ -3706,7 +3706,7 @@ FunctionLayer,"",🚫,,12.2,3755
 GeoPositionENU,"",🚫,,7.0,3755
 GeometricStep,"",,,12.2,3755
 NotebookAutoSave,"",🚫,,3.0,3755
-ProcessStatus,"",🚫,,10.0,3755
+ProcessStatus,"Return the current status of a managed process or test for a given status",✅,effectful,10.0,3755
 SelectionEvaluateCreateCell,"",🚫,,3.0,3755
 SingularValuePlot,"",🚫,,8.0,3755
 SpatialPointData,"",🚫,,12.2,3755
@@ -4733,7 +4733,7 @@ OutputControllableModelQ,"",,,8.0,4881
 PacletFindRemote,"",🚫,,12.1,4881
 ParkData,"",🚫,,10.0,4881
 PhysicalSystemData,"",🚫,,10.0,4881
-ProcessInformation,"",🚫,,10.0,4881
+ProcessInformation,"Query exit status information for a managed child process",✅,effectful,10.0,4881
 PulsarData,"",🚫,,10.0,4881
 RadialGradientFilling,"",,,12.2,4881
 RawData,"",🚫,,8.0,4881
@@ -5280,7 +5280,7 @@ PointProcessEstimator,"",,,12.2,5486
 PointProcessFitTest,"",,,12.2,5486
 PreprocessingRules,"",🚫,,11.2,5486
 Printout3DPreviewer,"",🚫,,11.0,5486
-ProcessObject,"",🚫,,10.0,5486
+ProcessObject,"Symbolic representation of a managed process",✅,unevaluated,10.0,5486
 ProofObject,"",,,11.3,5486
 RationalExpressionQ,"",,,12.2,5486
 ReImStyle,"",,,12.0,5486

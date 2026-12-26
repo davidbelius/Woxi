@@ -11861,6 +11861,91 @@ mod import_options {
   }
 }
 
+#[cfg(unix)]
+mod managed_process {
+  use super::*;
+
+  #[test]
+  fn connections_share_the_position_and_close_only_their_own_pipe() {
+    clear_state();
+    interpret(r#"p = StartProcess["cat"]; WriteLine[p, "one"]; WriteLine[p, "two"]; Close[ProcessConnection[p, "StandardInput"]]"#).unwrap();
+    assert_eq!(interpret("ReadLine[p]").unwrap(), "one");
+    assert_eq!(
+      interpret(r#"ReadLine[ProcessConnection[p, "StandardOutput"]]"#).unwrap(),
+      "two"
+    );
+    assert_eq!(interpret("ReadLine[p]").unwrap(), "EndOfFile");
+    clear_state();
+  }
+
+  #[test]
+  fn environment_and_directory_apply_to_the_child() {
+    clear_state();
+    interpret(r#"p = StartProcess[{"/bin/sh", "-c", "echo $HELLO; pwd >&2"}, ProcessDirectory -> "/", ProcessEnvironment -> <|"HELLO" -> "hi"|>]"#).unwrap();
+    assert_eq!(interpret("ReadLine[p]").unwrap(), "hi");
+    assert_eq!(
+      interpret(r#"ReadLine[ProcessConnection[p, "StandardError"]]"#).unwrap(),
+      "/"
+    );
+    clear_state();
+  }
+
+  #[test]
+  fn asynchronous_lifecycle() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"p = StartProcess[{"sleep", "60"}]; Head[p]"#).unwrap(),
+      "ProcessObject"
+    );
+    assert_eq!(interpret("ProcessStatus[p]").unwrap(), "Running");
+    assert_eq!(interpret(r#"ProcessStatus[p, "Running"]"#).unwrap(), "True");
+    assert_eq!(
+      interpret(r#"ProcessStatus[p, "Finished"]"#).unwrap(),
+      "False"
+    );
+    assert_eq!(interpret("KillProcess[p]").unwrap(), "\0");
+    assert_eq!(interpret("ProcessStatus[p]").unwrap(), "Finished");
+    assert_eq!(
+      interpret(r#"ProcessStatus[p, "Finished"]"#).unwrap(),
+      "True"
+    );
+    assert_eq!(interpret("KillProcess[p]").unwrap(), "\0");
+    clear_state();
+  }
+
+  #[test]
+  fn natural_exit_and_start_failure() {
+    clear_state();
+    interpret(r#"p = StartProcess[{"sh", "-c", "exit 3"}]"#).unwrap();
+    for _ in 0..200 {
+      if interpret("ProcessStatus[p]").unwrap() == "Finished" {
+        break;
+      }
+      std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(interpret("ProcessStatus[p]").unwrap(), "Finished");
+    assert_eq!(
+      interpret(r#"ProcessInformation[p, "ExitCode"]"#).unwrap(),
+      "3"
+    );
+    let result =
+      interpret_with_stdout(r#"StartProcess[{"woxi-missing-program-12345"}]"#)
+        .unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|w| w.contains("StartProcess::pnfd"))
+    );
+    assert_eq!(
+      interpret("Options[StartProcess]").unwrap(),
+      "{ProcessDirectory -> Inherited, ProcessEnvironment -> Inherited}"
+    );
+    clear_state();
+  }
+}
+
 mod run_process {
   use super::*;
 
