@@ -10164,6 +10164,15 @@ from Wolfram's curated star data, and were not diffed against wolframscript:
 
 ## Import, export, units and system
 
+### Executable search for bare program names
+
+On Linux, after `SetDirectory["/usr/bin"]`, wolframscript can find
+`RunProcess[{"pwd"}, "StandardOutput", ProcessEnvironment -> <|"PATH" -> "/tmp"|>]`
+in the working directory. Woxi returns `$Failed` when the supplied search
+path contains no `pwd`. Woxi uses the executable search path for bare names
+so a notebook directory cannot silently override a program on that path.
+An explicit `"./pwd"` selects the local executable in both engines.
+
 ### Offset temperatures: a subtracted multiple, and longer differences
 
 wolframscript parses `a - 2 b` as `Plus[a, Times[-1, 2, b]]`, so
