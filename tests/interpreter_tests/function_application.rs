@@ -4634,3 +4634,38 @@ mod pure_function_unevaluated_argument {
     );
   }
 }
+
+mod curried_optional_arguments {
+  use super::*;
+
+  #[test]
+  fn a_stored_head_supplies_an_omitted_optional_argument() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f[k_][$Aborted, book_:Automatic] := {k,book}; f[k_][t_trans] := 12;
+       c=f[4]; {c[$Aborted], c[$Aborted, 9], f[4][$Aborted], f[4][trans[3]]}"
+      )
+      .unwrap(),
+      "{{4, Automatic}, {4, 9}, {4, Automatic}, 12}"
+    );
+  }
+
+  #[test]
+  fn rule_matching_skips_an_optional_before_a_required_argument() {
+    clear_state();
+    assert_eq!(
+      interpret("Replace[g[1][3],g[a_][x_:0,y_]:>{a,x,y}]").unwrap(),
+      "{1, 0, 3}"
+    );
+  }
+
+  #[test]
+  fn default_on_the_inner_symbol_does_not_apply_to_the_outer_call() {
+    clear_state();
+    assert_eq!(
+      interpret("Default[h]=7; h[a_][x_.]:={a,x}; h[2][]").unwrap(),
+      "h[2][]"
+    );
+  }
+}
