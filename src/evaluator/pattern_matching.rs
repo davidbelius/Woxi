@@ -6023,6 +6023,23 @@ fn match_pattern_impl(
   {
     return match_pattern_impl(&canon, pattern);
   }
+  // A held semicolon sequence has the head CompoundExpression, including
+  // the final Null contributed by a trailing semicolon. Keep the operator
+  // syntax intact when a bare blank captures the whole sequence.
+  if let Expr::CompoundExpr(items) = pattern {
+    return match_pattern_impl(
+      expr,
+      &call("CompoundExpression", items.clone()),
+    );
+  }
+  if let Expr::CompoundExpr(items) = expr
+    && matches!(pattern, Expr::FunctionCall { name, .. } if name == "CompoundExpression" || name.contains('_'))
+  {
+    return match_pattern_impl(
+      &call("CompoundExpression", items.clone()),
+      pattern,
+    );
+  }
   // Rule/RuleDelayed have dedicated AST variants; canonicalize both sides
   // to FunctionCall form so structural patterns like `_ -> _` match rule
   // expressions.
