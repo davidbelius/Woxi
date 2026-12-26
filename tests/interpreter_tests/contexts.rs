@@ -17,6 +17,57 @@ const PACKAGE: &str = "BeginPackage[\"P`\"]\n\
 mod package_idiom {
   use super::*;
 
+  #[test]
+  fn a_nested_package_restores_the_outer_callers_imports() {
+    clear_state();
+    interpret(
+      r#"BeginPackage["FirstScope`"]
+         visibleFunction::usage = "export"
+         visibleFunction[x_] := x + 1
+         EndPackage[]
+         BeginPackage["SecondScope`"]
+         Begin["`Private`"]
+         BeginPackage["ThirdScope`"]
+         EndPackage[]"#,
+    )
+    .unwrap();
+    assert_eq!(
+      interpret("ToString[$ContextPath, InputForm]").unwrap(),
+      r#"{"ThirdScope`", "SecondScope`", "System`"}"#
+    );
+    interpret("End[]\nEndPackage[]").unwrap();
+    assert_eq!(
+      interpret("ToString[$ContextPath, InputForm]").unwrap(),
+      r#"{"SecondScope`", "FirstScope`", "System`", "Global`"}"#
+    );
+    assert_eq!(interpret("visibleFunction[41]").unwrap(), "42");
+    assert!(!woxi::has_package_context());
+  }
+
+  #[test]
+  fn package_dependencies_outlive_local_path_edits() {
+    clear_state();
+    interpret(
+      r#"BeginPackage["HiddenAlpha`"]
+         EndPackage[]
+         BeginPackage["HiddenBeta`"]
+         EndPackage[]
+         $ContextPath = {"System`", "Global`"}
+         BeginPackage["WrapperScope`", {"HiddenAlpha`", "HiddenBeta`"}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+      interpret("ToString[$ContextPath, InputForm]").unwrap(),
+      r#"{"WrapperScope`", "HiddenAlpha`", "HiddenBeta`", "System`"}"#
+    );
+    interpret(r#"$ContextPath = {"Injected`", "System`"}; EndPackage[]"#)
+      .unwrap();
+    assert_eq!(
+      interpret("ToString[$ContextPath, InputForm]").unwrap(),
+      r#"{"WrapperScope`", "HiddenBeta`", "HiddenAlpha`", "System`", "Global`"}"#
+    );
+  }
+
   // The whole point: a symbol defined inside `Begin["`Private`"]` belongs to
   // the private context, so the name means nothing outside the package,
   // while one declared before it is exported.

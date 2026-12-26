@@ -2506,6 +2506,11 @@ fn absorb_assigned_context_path() {
     return;
   };
   ENV.with(|e| e.borrow_mut().remove("$ContextPath"));
+  replace_current_context_path(path);
+}
+
+/// Change the path of the current scope without opening another package.
+pub(crate) fn replace_current_context_path(path: Vec<String>) {
   CONTEXT_PATH_STACK.with(|s| {
     let mut stack = s.borrow_mut();
     match stack.last_mut() {
@@ -2544,13 +2549,7 @@ pub fn prepend_to_context_path(context: &str) {
     return;
   }
   path.insert(0, context.to_string());
-  CONTEXT_PATH_STACK.with(|s| {
-    let mut stack = s.borrow_mut();
-    match stack.last_mut() {
-      Some(top) => *top = path,
-      None => CONTEXT_PATH_BASE.with(|b| *b.borrow_mut() = Some(path)),
-    }
-  });
+  replace_current_context_path(path);
 }
 
 /// Push a new `$ContextPath` value (used by `BeginPackage[]`).
