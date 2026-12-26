@@ -795,6 +795,8 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
       A::HoldAllComplete | A::Protected | A::ReadProtected
     }
 
+    "ScheduledTask" => A::HoldAll,
+
     // HoldAll + Protected
     "Hold" | "HoldForm" | "HoldPattern" | "Table" | "Do" | "While" | "For"
     | "AbortProtect"
@@ -904,7 +906,7 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     }
 
     // HoldFirst + Protected + ReadProtected
-    "MessageName" | "Increment" | "Decrement" | "PreIncrement"
+    "SessionSubmit" | "MessageName" | "Increment" | "Decrement" | "PreIncrement"
     | "PreDecrement" | "Unset"
     // Dynamic holds its displayed expression (Attributes[Dynamic] =
     // {HoldFirst, Protected, ReadProtected}). Without this, `Dynamic[

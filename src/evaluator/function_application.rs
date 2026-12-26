@@ -2992,6 +2992,10 @@ body,
         })
       }
     }
+    Expr::FunctionCall { name, .. } if name == "TaskObject" && matches!(args, [Expr::String(_)]) => {
+      let Expr::String(key) = &args[0] else {unreachable!()};
+      Ok(session_tasks::property(func, key))
+    }
     // SocketObject[uuid][{"p1", "p2", …}] / SocketListener[id][{…}] —
     // several properties at once.
     Expr::FunctionCall {

@@ -26,6 +26,7 @@ pub(crate) mod pattern_matching;
 pub(crate) mod resource_limits;
 pub(crate) mod saved_state;
 pub mod scoping;
+pub(crate) mod session_tasks;
 pub(crate) mod stored_rule;
 mod string_replace;
 pub(crate) mod symbol_values;
