@@ -2191,9 +2191,10 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     fn match_at(
       s: &str,
       rules: &[ReplaceRule],
+      earliest: &mut [usize],
       pos: usize,
     ) -> Result<Option<(usize, Expr)>, InterpreterError> {
-      for rule in rules {
+      for (rule, next) in rules.iter().zip(earliest) {
         match rule {
           ReplaceRule::Simple {
             pattern,
@@ -2212,12 +2213,9 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             expand_dollar,
             constraints,
           } => {
-            // Use captures_at on the full string so anchors like ^ and \b can
-            // inspect surrounding characters. Require the match to start
-            // exactly at position pos.
-            if let Some(caps) = regex.captures_at(s, pos)
+            // Search the full string so anchors and lookbehind keep their context.
+            if let Some(caps) = regex.captures_here(s, pos, next)
               && let Some(m) = caps.get(0)
-              && m.start() == pos
               && caps_satisfy_constraints(&caps, constraints)
             {
               let text = if *expand_dollar {
@@ -2235,9 +2233,8 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             constraints,
             expand_dollar,
           } => {
-            if let Some(caps) = regex.captures_at(s, pos)
+            if let Some(caps) = regex.captures_here(s, pos, next)
               && let Some(m) = caps.get(0)
-              && m.start() == pos
               && caps_satisfy_constraints(&caps, constraints)
             {
               // A `/;` condition must hold for this match. Substitute the
@@ -2270,12 +2267,13 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // empty match (`""`, `WordBoundary`, `EndOfString`) can occur. An empty
     // match inserts its replacement and keeps the character after it
     // (`StringReplace["ab", "" -> "-"]` is `-a-b-`).
+    let mut earliest = vec![0; rules.len()];
     while i <= s.len() {
-      let found = if max.is_some_and(|m| count >= m) {
-        None
-      } else {
-        match_at(s, rules, i)?
-      };
+      if max.is_some_and(|m| count >= m) {
+        buffer.push_str(&s[i..]);
+        break;
+      }
+      let found = match_at(s, rules, &mut earliest, i)?;
       if let Some((len, replacement)) = found {
         count += 1;
         // A string replacement joins the running buffer; any other flushes
