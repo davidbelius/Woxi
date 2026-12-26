@@ -10732,6 +10732,28 @@ mod to_string_bigfloat {
   }
 }
 
+mod byte_array_join {
+  use super::*;
+
+  #[test]
+  fn concatenate_decoded_payloads_with_independent_padding() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"a=ByteArray[{0,255}];b=ByteArray[{7}];{Head[Join[a,b]], Normal[Join[b,a,b,1]],Join[ByteArray[{}],ByteArray[{}]]}"#).unwrap(),
+      "{ByteArray, {7, 0, 255, 7}, ByteArray[<0>]}"
+    );
+  }
+
+  #[test]
+  fn concatenate_header_and_body() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"ByteArrayToString[Join[StringToByteArray["header\r\n\r\n"],StringToByteArray["body"]]]"#).unwrap(),
+      "header\r\n\r\nbody"
+    );
+  }
+}
+
 mod byte_array_part {
   use super::*;
 
