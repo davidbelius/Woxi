@@ -51,6 +51,19 @@ thread_local! {
 pub(crate) type FormatValue = (String, Expr, Expr, std::rc::Rc<WrittenRule>);
 pub(crate) type SubValue = (Expr, Expr, std::rc::Rc<WrittenRule>);
 
+/// The symbol owning a SubValue. A receiver can be a complete call
+/// (`f[x_][y_]`) or a pattern for one (`object_f[y_]`). Keep the pattern
+/// intact so the matcher can bind the entire receiver.
+pub(crate) fn sub_value_head(mut head: &Expr) -> Option<String> {
+  while let Expr::CurriedCall { func, .. } = head {
+    head = func;
+  }
+  match head {
+    Expr::FunctionCall { name, .. } => Some(name.clone()),
+    _ => pattern_head_tag(head),
+  }
+}
+
 /// If `expr` is a pattern with a head constraint (e.g. `_Q`, `x_Q`, `Blank[Q]`,
 /// `Pattern[x, Blank[Q]]`), return that head symbol so it can be used as the
 /// tag in an UpSet/UpSetDelayed assignment. Returns None otherwise.
@@ -2651,7 +2664,29 @@ fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
 /// SubValue `h[1][x_]`. A head that is bound to anything else (a number, an
 /// association, …) is left as written for the later checks to report.
 /// A `Condition` wrapper (`g[x_] /; test := …`) is looked through.
-fn evaluate_lhs_head(lhs: Expr) -> Expr {
+fn evaluate_lhs_head(mut lhs: Expr) -> Expr {
+  // The parser stores the loose spelling `object_f[x_]` in the call name.
+  // Give it the same representation as `(object_f)[x_]` before classifying
+  // this definition, including when more argument groups follow it.
+  let mut receiver = &mut lhs;
+  while let Expr::CurriedCall { func, .. } = receiver {
+    receiver = func;
+  }
+  if let Expr::FunctionCall { name, args } = receiver
+    && name.contains('_')
+    && let (name, Some(head), 1) =
+      extract_pattern_info(&Expr::Identifier(name.clone()))
+  {
+    *receiver = Expr::CurriedCall {
+      func: Box::new(Expr::Pattern {
+        name,
+        head: Some(head),
+        blank_type: 1,
+      }),
+      args: args.to_vec(),
+    };
+    return lhs;
+  }
   let Expr::FunctionCall { name, args } = &lhs else {
     return lhs;
   };
@@ -4871,19 +4906,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   // later calls instead of leaving them unevaluated.
   if let Expr::CurriedCall { .. } = lhs {
     let evaluated_lhs = evaluate_curried_lhs_non_pattern_parts(lhs)?;
-    let outer_head = if let Expr::CurriedCall { func, .. } = &evaluated_lhs {
-      let mut inner = func.as_ref();
-      loop {
-        match inner {
-          Expr::CurriedCall { func: f2, .. } => inner = f2.as_ref(),
-          Expr::FunctionCall { name, .. } => break Some(name.clone()),
-          _ => break None,
-        }
-      }
-    } else {
-      None
-    };
-    if let Some(head) = outer_head {
+    if let Some(head) = sub_value_head(&evaluated_lhs) {
       let rhs_value = evaluate_expr_to_expr(rhs)?;
       SUB_VALUES.with(|m| {
         let mut m = m.borrow_mut();
@@ -5647,19 +5670,7 @@ fn store_definition(
   // a rule keyed on the literal symbol `n`, which could never fire.
   if let Expr::CurriedCall { .. } = lhs {
     let evaluated_lhs = evaluate_curried_lhs_non_pattern_parts(lhs)?;
-    let outer_head = if let Expr::CurriedCall { func, .. } = &evaluated_lhs {
-      let mut inner = func.as_ref();
-      loop {
-        match inner {
-          Expr::CurriedCall { func: f2, .. } => inner = f2.as_ref(),
-          Expr::FunctionCall { name, .. } => break Some(name.clone()),
-          _ => break None,
-        }
-      }
-    } else {
-      None
-    };
-    if let Some(head) = outer_head {
+    if let Some(head) = sub_value_head(&evaluated_lhs) {
       // The `/;` guard (from either side) wraps the stored body, which the
       // lookup checks with the bindings in place.
       let stored_body = match body_condition {
@@ -5957,9 +5968,9 @@ pub(crate) fn install_sub_value(
   }
 }
 
-/// The argument lists of a curried call `f[a…][b…]…`, outermost head's
-/// first, each wrapped as one `Woxi`Group[…]` so whole left-hand sides can be
-/// compared by [`structural_subsumes`].
+/// The receiver followed by the argument groups of a curried call. Keep
+/// its actual head so [`structural_subsumes`] can compare a concrete call
+/// such as `f[0]` to a typed receiver pattern such as `obj_f`.
 fn curried_argument_groups(lhs: &Expr) -> Option<Vec<Expr>> {
   let mut groups = Vec::new();
   let mut cur = lhs;
@@ -5969,8 +5980,10 @@ fn curried_argument_groups(lhs: &Expr) -> Option<Vec<Expr>> {
         groups.push(call("Woxi`Group", args.clone()));
         cur = func;
       }
-      Expr::FunctionCall { args, .. } => {
-        groups.push(call("Woxi`Group", args.to_vec()));
+      Expr::FunctionCall { .. }
+      | Expr::Pattern { .. }
+      | Expr::PatternTest { .. } => {
+        groups.push(cur.clone());
         break;
       }
       _ => return None,
