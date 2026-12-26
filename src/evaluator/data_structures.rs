@@ -24,12 +24,19 @@ struct Table {
 }
 
 impl Table {
+  // Mutable objects display their current contents. Index their underlying
+  // handles instead, including when they occur inside a composite key.
+  fn key(expr: &Expr) -> String {
+    crate::functions::expr_form::render_full_form(expr)
+      + &crate::syntax::graphics_identity_suffix(expr)
+  }
+
   fn index(&self, k: &Expr) -> Option<usize> {
-    self.indices.get(&expr_to_string(k)).copied()
+    self.indices.get(&Self::key(k)).copied()
   }
 
   fn insert(&mut self, k: &Expr, v: &Expr) -> bool {
-    let key = expr_to_string(k);
+    let key = Self::key(k);
     if let Some(&i) = self.indices.get(&key) {
       let entry = &mut self.entries[i].1;
       if crate::functions::boolean_ast::same_q_pair(entry, v) {
@@ -44,12 +51,12 @@ impl Table {
   }
 
   fn remove(&mut self, k: &Expr) -> bool {
-    let Some(i) = self.indices.remove(&expr_to_string(k)) else {
+    let Some(i) = self.indices.remove(&Self::key(k)) else {
       return false;
     };
     self.entries.swap_remove(i);
     if let Some((last, _)) = self.entries.get(i) {
-      self.indices.insert(expr_to_string(last), i);
+      self.indices.insert(Self::key(last), i);
     }
     true
   }
