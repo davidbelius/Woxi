@@ -92,25 +92,37 @@ fn render(
   let mut bindings = graphics::manipulate_initial_bindings(spec);
   if let Some(values) = values {
     if values.len() != spec.controls.len() {
-      return Err("Wrong number of slider values".into());
+      return Err("Wrong number of control values".into());
     }
     for ((control, value), binding) in
       spec.controls.iter().zip(values).zip(&mut bindings)
     {
-      let ManipulateControl::Continuous {
-        min,
-        max,
-        is_real,
-        unit,
-        ..
-      } = control
-      else {
-        return Err("Unsupported control".into());
+      binding.1 = match control {
+        ManipulateControl::Continuous {
+          min,
+          max,
+          is_real,
+          unit,
+          ..
+        } => {
+          if !(*min..=*max).contains(value) {
+            return Err("Slider value out of range".into());
+          }
+          graphics::continuous_binding_code(*value, *is_real, *unit)
+        }
+        ManipulateControl::Discrete { values, .. } => {
+          // A choice is an index. The original Wolfram expression, including
+          // any parsing or quoting it needed, stays entirely in the worker.
+          if *value < 0.0 || value.fract() != 0.0 {
+            return Err("Invalid choice index".into());
+          }
+          values
+            .get(*value as usize)
+            .ok_or("Choice out of range")?
+            .clone()
+        }
+        _ => return Err("Unsupported control".into()),
       };
-      if !(*min..=*max).contains(value) {
-        return Err("Slider value out of range".into());
-      }
-      binding.1 = graphics::continuous_binding_code(*value, *is_real, *unit);
     }
   }
   let code = graphics::manipulate_block_code(&spec.body_code, &bindings);
@@ -119,10 +131,12 @@ fn render(
     .map_err(|error| error.to_string())
 }
 
-fn sliders(spec: &ManipulateSpec) -> Option<Vec<Value>> {
+fn controls(spec: &ManipulateSpec) -> Option<Vec<Value>> {
   if spec.controls.is_empty()
     || !spec.displays.is_empty()
     || !spec.dynamic_bounds.is_empty()
+    || !spec.dynamic_values.is_empty()
+    || !spec.dynamic_labels.is_empty()
   {
     return None;
   }
@@ -141,6 +155,18 @@ fn sliders(spec: &ManipulateSpec) -> Option<Vec<Value>> {
       } if min.is_finite() && max.is_finite() && min < max => {
         Some(json!({"label": label, "min": min, "max": max, "step": step,
           "initial": initial, "reversed": reversed}))
+      }
+      ManipulateControl::Discrete {
+        values,
+        value_labels,
+        initial_index,
+        initial_overflow: None,
+        label,
+        ..
+      } if *initial_index < values.len()
+        && values.len() == value_labels.len()
+        && value_labels.iter().all(|text| !text.is_empty()) => {
+        Some(json!({"label": label, "initial": initial_index, "choices": value_labels}))
       }
       _ => None,
     })
@@ -199,7 +225,7 @@ impl Session {
             .expr
             .as_ref()
             .and_then(graphics::extract_manipulate_spec)
-          && let Some(controls) = sliders(&spec)
+          && let Some(controls) = controls(&spec)
         {
           let key = format!("{id}:{}", outputs.len());
           let initial = render(&spec, None)?;

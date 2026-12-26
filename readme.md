@@ -189,15 +189,18 @@ for `NotebookDirectory[]` and an optional `workingDirectory` for relative
 paths. Changing the working directory in a cell persists until the host
 switches to another base directory.
 
-Hosts that render numeric sliders can include a `controlOwner` string
+Hosts that render numeric sliders and fixed choices can include a `controlOwner` string
 identifying the input cell. Reusing it retires that cell's previous
 controls. An eligible `Manipulate` then produces a `manipulate` item
 whose `data` contains a worker-local `widget` ID, a `controls` array
 and an `initial` text or SVG frame. Each slider has a label, minimum
 (`min`), maximum (`max`), optional `step`, `initial` position and
-`reversed` flag. Other hosts continue to receive the expression as text.
+`reversed` flag. A choice has a label, a `choices` array of display labels
+and a zero-based `initial` index. Hosts omitting `controlOwner` continue to
+receive the expression as text.
 
-To redraw, send the widget ID and the ordered numeric slider positions.
+To redraw, send the widget ID and an ordered list of slider values and
+zero-based choice indices. The expressions behind the choices stay in Woxi.
 For example, an update and its response might look like this.
 
 ```jsonl
