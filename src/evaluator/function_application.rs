@@ -4303,7 +4303,9 @@ body,
               _ => None,
             })
             .collect(),
-          Expr::Identifier(n) => vec![n.clone()],
+          // Null stands for an unnamed parameter list in the explicit
+          // Function[Null, body, attrs] form. Its body uses slots.
+          Expr::Identifier(n) if n != "Null" => vec![n.clone()],
           _ => Vec::new(),
         };
         if func_args.len() == 3 && function_attrs_listable(&func_args[2]) {
