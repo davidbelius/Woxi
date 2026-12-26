@@ -4,6 +4,9 @@ use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod managed_process;
+
 // Stream registry for open streams (InputStream/OutputStream)
 #[derive(Clone, Debug)]
 enum StreamKind {
@@ -28,6 +31,12 @@ enum StreamKind {
   Socket(String),
 }
 
+// Both child stdout and stderr can back a registered input stream.
+#[cfg(not(target_arch = "wasm32"))]
+trait PipeReader: std::io::BufRead + std::fmt::Debug + Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: std::io::BufRead + std::fmt::Debug + Send> PipeReader for T {}
+
 /// State of a `"!command"` stream: the running child process plus the part
 /// of its standard output consumed so far. Output already handed out has to
 /// stay addressable because streams are position-indexed, so it is kept in
@@ -40,7 +49,7 @@ enum StreamKind {
 #[derive(Debug)]
 struct CommandStreamState {
   child: Option<std::process::Child>,
-  reader: Option<std::io::BufReader<std::process::ChildStdout>>,
+  reader: Option<Box<dyn PipeReader>>,
   // A timed read must leave any partially read line available to the next
   // call. Only start a reader thread when a deadline is requested.
   lines: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
@@ -87,7 +96,10 @@ fn spawn_command_stream(command: &str) -> std::io::Result<CommandStreamState> {
     .stdout(Stdio::piped())
     .stderr(Stdio::inherit())
     .spawn()?;
-  let reader = child.stdout.take().map(std::io::BufReader::new);
+  let reader = child
+    .stdout
+    .take()
+    .map(|pipe| Box::new(std::io::BufReader::new(pipe)) as Box<dyn PipeReader>);
   Ok(CommandStreamState {
     child: Some(child),
     reader,
@@ -253,22 +265,27 @@ pub(crate) fn run_command_capture(command: &str) -> Option<String> {
     .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// `RunProcess[cmd, (prop, (input,)) opts…]` — see the dispatch arm.
+/// RunProcess and StartProcess share argument parsing, executable lookup,
+/// and process options. Neither passes a program name through a shell.
 #[cfg(not(target_arch = "wasm32"))]
-fn run_process_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+fn run_process_ast(
+  name: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
   use std::io::{Read, Write};
   use std::process::{Command, Stdio};
 
+  let asynchronous = name == "StartProcess";
   let is_option =
     |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
   let positional: Vec<&Expr> =
     args.iter().take_while(|a| !is_option(a)).collect();
   let options: Vec<&Expr> = args.iter().skip(positional.len()).collect();
   if positional.is_empty()
-    || positional.len() > 3
+    || positional.len() > if asynchronous { 1 } else { 3 }
     || !options.iter().all(|o| is_option(o))
   {
-    return Ok(unevaluated("RunProcess", args));
+    return Ok(unevaluated(name, args));
   }
 
   // The program and its arguments: a string is a program name, a list is
@@ -285,10 +302,10 @@ fn run_process_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       words
     }
-    _ => return Ok(unevaluated("RunProcess", args)),
+    _ => return Ok(unevaluated(name, args)),
   };
   let Some((program, program_args)) = words.split_first() else {
-    return Ok(unevaluated("RunProcess", args));
+    return Ok(unevaluated(name, args));
   };
 
   // Which of the results to return.
@@ -380,7 +397,7 @@ fn run_process_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let not_found = || {
     crate::emit_message(&format!(
-      "RunProcess::pnfd: Program {program} not found. Check Environment[\"PATH\"]."
+      "{name}::pnfd: Program {program} not found. Check Environment[\"PATH\"]."
     ));
     Ok(fail_expr())
   };
@@ -420,7 +437,7 @@ fn run_process_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   command
-    .stdin(if input.is_some() {
+    .stdin(if asynchronous || input.is_some() {
       Stdio::piped()
     } else {
       Stdio::null()
@@ -431,6 +448,9 @@ fn run_process_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Ok(mut child) = command.spawn() else {
     return not_found();
   };
+  if asynchronous {
+    return Ok(managed_process::register(child, command.get_program()));
+  }
   // Feed the input on its own thread: a program that writes a lot before
   // reading would otherwise deadlock against our reads below.
   let feeder = input.and_then(|text| {
@@ -1661,6 +1681,29 @@ pub fn dispatch_io_functions(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // Process objects act as their standard streams in read/write calls.
+  #[cfg(not(target_arch = "wasm32"))]
+  if let Some(process @ Expr::FunctionCall { name: head, .. }) = args.first()
+    && head == "ProcessObject"
+  {
+    let channel = match name {
+      "Read" | "ReadLine" | "ReadString" | "BinaryRead" | "BinaryReadList" => {
+        Some("StandardOutput")
+      }
+      "Write" | "WriteLine" | "WriteString" | "BinaryWrite" => {
+        Some("StandardInput")
+      }
+      _ => None,
+    };
+    if let Some(channel) = channel {
+      let mut forwarded = args.to_vec();
+      forwarded[0] = managed_process::dispatch(
+        "ProcessConnection",
+        &[process.clone(), str_expr(channel)],
+      );
+      return dispatch_io_functions(name, &forwarded);
+    }
+  }
   match name {
     // Message[sym::tag, args...] — emit a message and return Null. Only matches
     // when the first argument is a MessageName; other shapes fall through to
@@ -1803,8 +1846,15 @@ pub fn dispatch_io_functions(
     // ProcessDirectory -> dir runs it there, ProcessEnvironment -> env
     // (an association or list of rules, or Inherited) sets its variables.
     #[cfg(not(target_arch = "wasm32"))]
-    "RunProcess" if !args.is_empty() => {
-      return Some(run_process_ast(args));
+    "RunProcess" | "StartProcess" if !args.is_empty() => {
+      return Some(run_process_ast(name, args));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    "ProcessStatus" | "ProcessInformation" | "ProcessConnection"
+    | "KillProcess"
+      if !args.is_empty() =>
+    {
+      return Some(Ok(managed_process::dispatch(name, args)));
     }
     // GetEnvironment[] — all environment variables as a List of rules.
     "GetEnvironment" if args.is_empty() => {
