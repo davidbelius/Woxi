@@ -10382,7 +10382,20 @@ fn store_function_definition(
     let rewrite_opt = |e: &Option<syntax::Expr>| e.as_ref().map(rewrite);
     (
       resolve(&func_name),
-      params.iter().map(|p| resolve(p)).collect::<Vec<_>>(),
+      // Give anonymous blanks a positional slot just as downvalue_arg_info
+      // does for definitions constructed by evaluation. An empty name is
+      // reserved for a guard and disappears from specificity comparisons.
+      params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+          if p.is_empty() {
+            format!("_dv{i}")
+          } else {
+            resolve(p)
+          }
+        })
+        .collect::<Vec<_>>(),
       conditions.iter().map(rewrite_opt).collect::<Vec<_>>(),
       defaults.iter().map(rewrite_opt).collect::<Vec<_>>(),
       heads
