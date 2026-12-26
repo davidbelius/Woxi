@@ -4306,6 +4306,9 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::sparse_array_normalize_ast(args));
     }
     "Normal" if args.len() == 1 => {
+      if let Some(value) = crate::evaluator::data_structures::normal(&args[0]) {
+        return Some(Ok(value));
+      }
       // Normal[RootSum[f, form]] writes the sum out over the roots.
       if let Expr::FunctionCall {
         name: head,

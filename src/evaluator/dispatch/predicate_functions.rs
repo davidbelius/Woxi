@@ -1111,6 +1111,15 @@ pub fn dispatch_predicate_functions(
     "PrimePowerQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::prime_power_q_ast(args));
     }
+    "CreateDataStructure" => {
+      return Some(Ok(crate::evaluator::data_structures::create(args)));
+    }
+    "DataStructureQ" if (1..=2).contains(&args.len()) => {
+      return Some(Ok(bool_expr(
+        crate::evaluator::data_structures::is_structure(&args[0], args.get(1)),
+      )));
+    }
+    "DataStructure" => return Some(Ok(unevaluated("DataStructure", args))),
     "AssociationQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::association_q_ast(args));
     }

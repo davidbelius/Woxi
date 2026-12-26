@@ -2995,7 +2995,7 @@ TransitiveClosureGraph,"Graph with edges for every reachable vertex pair",✅,pu
 Video,"",🚫,,12.1,2999
 Booleans,"Domain of booleans",✅,1,4.0,3008
 ClosenessCentrality,"Closeness centrality of graph vertices",✅,1,8.0,3008
-CreateDataStructure,"",,,12.1,3008
+CreateDataStructure,"Create a mutable HashSet, HashTable or DynamicArray",✅,effectful,12.1,3008
 DivideSides,"Divide both sides of an equation by an expression; a symbolic divisor is guarded by c != 0 via Piecewise; one-arg form divides by the rhs giving lhs/rhs==1; an equation second argument pairs the sides",✅,none,11.3,3008
 ImageAspectRatio,"Ratio of image height to width as an exact rational",✅,pure,8.0,3008
 PascalDistribution,"Pascal distribution (number of trials until n successes)",✅,pure,8.0,3008
@@ -3872,7 +3872,7 @@ BetaNegativeBinomialDistribution,"Beta negative binomial distribution (Mean and 
 BlomqvistBeta,"Blomqvist medial rank-correlation coefficient (sign correlation around the medians; exact for exact input)",✅,pure,9.0,3947
 ContentObject,"",🚫,,10.2,3947
 ControllerPath,"",,,6.0,3947
-DataStructure,"",,,12.1,3947
+DataStructure,"A reference to a mutable collection in the current session",✅,unevaluated,12.1,3947
 DeviceExecute,"",🚫,,10.0,3947
 FindKClan,"",,,9.0,3947
 GaborMatrix,"Gabor kernel: a unit-sum Gaussian times Cos[k.x - phase]",✅,pure,9.0,3947
@@ -5552,7 +5552,7 @@ CylindricalDecompositionFunction,"",,,12.2,
 DFixedPoints,"",,,14.1,
 DSolveChangeVariables,"",,,13.1,
 DStabilityConditions,"",,,14.1,
-DataStructureQ,"",,,12.1,
+DataStructureQ,"Test for a data structure optionally restricted to a given type",✅,pure,12.1,
 DatabaseDisconnect,"",🚫,,12.0,
 DatasetTheme,"",🚫,,12.3,
 DateDistribution,"",,,14.1,

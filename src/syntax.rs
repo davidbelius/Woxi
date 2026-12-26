@@ -11871,6 +11871,12 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           "Could not connect to DisplayForm[TagBox[\"{url}\", Short[#1, 3] & ]]."
         );
       }
+      if name == "DataStructure"
+        && let Some(shown) =
+          crate::evaluator::data_structures::display(expr, form)
+      {
+        return shown;
+      }
       // Special case: SocketObject["uuid"] / SocketListener[id].
       // wolframscript prints the UUID bare — `SocketObject[TCPSERVER-a1b2…]`
       // — in InputForm as well as OutputForm, so the quotes come off in

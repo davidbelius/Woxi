@@ -15,6 +15,7 @@ pub(crate) mod attributes;
 mod binary_ops;
 pub mod contexts;
 pub(crate) mod core_eval;
+pub(crate) mod data_structures;
 pub(crate) mod definitions;
 pub mod dispatch;
 pub(crate) mod function_application;

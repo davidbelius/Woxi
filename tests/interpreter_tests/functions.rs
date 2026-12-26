@@ -7822,3 +7822,56 @@ mod click_pane_markers {
     assert!((hit.y_max - 12.5).abs() < 0.1, "{hit:?}");
   }
 }
+
+mod mutable_data_structures {
+  use super::*;
+
+  #[test]
+  fn hash_set_shares_object_keys_across_references() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"s = CreateDataStructure["HashSet"]; alias=s; x=obj[7];
+      {Head[s],DataStructureQ[s], DataStructureQ[s,"HashSet"],DataStructureQ[s,"HashTable"],
+       DataStructureQ[{}], s["MemberQ",x],s["Insert",x],alias["MemberQ",x],
+       s["Insert",x], s["Length"],Normal[alias], alias["Remove",x], s["Remove",x], s["EmptyQ"]}"#).unwrap(),
+      "{DataStructure, True, True, False, False, False, True, True, False, 1, {obj[7]}, True, False, True}"
+    );
+  }
+
+  #[test]
+  fn hash_table_insert_replace_lookup_and_drop() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"t = CreateDataStructure["HashTable",<|"a"->1|>];
+        {t["Insert","a"->1],t["Insert","a"->3],t["Insert","b"->4],
+         t["KeyDrop","a"],t["KeyDrop","a"], t["KeyExistsQ","a"],t["EmptyQ"],
+         t["Lookup","a"],t["Lookup","b"],Normal[t]}"#
+      )
+      .unwrap(),
+      "{False, True, True, True, False, False, False, Missing[KeyAbsent, a], 4, <|b -> 4|>}"
+    );
+  }
+
+  #[test]
+  fn dynamic_array_keeps_its_identity_inside_a_table() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"t=CreateDataStructure["HashTable"]; d=CreateDataStructure["DynamicArray",{1,2}];
+        t["Insert", 42 -> d]; copy=t["Lookup",42];
+        {copy["Append",3]===d, d["Length"], d["Elements"],d["Part",-1],
+         copy["DropAll"]===d, d["Length"],Normal[d]}"#).unwrap(),
+      "{True, 3, {1, 2, 3}, 3, True, 0, {}}"
+    );
+  }
+
+  #[test]
+  fn dynamic_array_displays_the_current_data() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"d=CreateDataStructure["DynamicArray"];d["Append",7];d"#)
+        .unwrap(),
+      "DataStructure[DynamicArray, {Data -> {7}}]"
+    );
+  }
+}

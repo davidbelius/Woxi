@@ -2992,6 +2992,7 @@ body,
         })
       }
     }
+    Expr::FunctionCall {name,..} if name=="DataStructure" => data_structures::apply(func,args),
     // SocketObject[uuid][{"p1", "p2", …}] / SocketListener[id][{…}] —
     // several properties at once.
     Expr::FunctionCall {

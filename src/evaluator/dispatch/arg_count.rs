@@ -360,6 +360,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "CycleIndexPolynomial" => Some((2, 3)),
     "Cyclotomic" => Some((2, 2)),
     "D" => Some((1, usize::MAX)),
+    "CreateDataStructure" => Some((1, usize::MAX)),
+    "DataStructureQ" => Some((1, 2)),
     "DateObjectQ" => Some((1, 1)),
     "DatePlus" => Some((1, 2)),
     "MidDate" => Some((1, 3)),
