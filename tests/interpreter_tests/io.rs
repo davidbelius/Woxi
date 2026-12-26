@@ -5067,6 +5067,25 @@ mod expand_file_name {
   }
 
   #[test]
+  fn expansion_follows_nested_directory_changes_even_for_missing_files() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"root = Directory[]; SetDirectory["tests"]; here = Directory[];
+           a = {ExpandFileName["."] === here,
+                ExpandFileName["missing/../leaf.tmp"] === FileNameJoin[{here, "leaf.tmp"}],
+                ExpandFileName[File["../tests"]] === here};
+           SetDirectory["interpreter_tests"]; b = ExpandFileName[".."] === here;
+           ResetDirectory[]; c = ExpandFileName["."] === here;
+           ResetDirectory[]; {a, b, c, ExpandFileName["."] === root}"#
+      )
+      .unwrap(),
+      "{{True, True, True}, True, True, True}"
+    );
+    clear_state();
+  }
+
+  #[test]
   fn tilde_expansion() {
     let result = interpret(r#"ExpandFileName["~/test.txt"]"#).unwrap();
     let sep = std::path::MAIN_SEPARATOR;
