@@ -1626,6 +1626,22 @@ pub fn limit_by_growth(f: &Expr, var: &str, conditional: bool) -> GrowthLimit {
   }
 }
 
+/// A change of side can move a minus sign through a symbolic coefficient.
+/// Demand an exact cancellation before merging differently written values.
+/// Never form differences of infinities or conditional limits.
+pub(super) fn combine_one_sided_limits(above: Expr, below: &Expr) -> Expr {
+  if expr_to_string(&above) == expr_to_string(below) {
+    return above;
+  }
+  if is_plain_value(&above) && is_plain_value(below) {
+    let difference = minus2(above.clone(), below.clone());
+    if matches!(evaluate(&call1("Together", difference)), Expr::Integer(0)) {
+      return evaluate(&call1("Simplify", above));
+    }
+  }
+  id_expr("Indeterminate")
+}
+
 /// The limit of `f` as `var -> point` from the growth of the parts of `f`:
 /// `point` is `±Infinity`, or finite and approached from the sides given
 /// (`1` above, `-1` below), which have to agree.
@@ -1648,12 +1664,12 @@ pub fn limit_by_growth_at(
   for side in sides {
     let near = moved_to_infinity(f, var, point, *side, &far);
     match limit_by_growth(&near, &far, conditional) {
-      GrowthLimit::Value(v) => match &result {
-        Some(r) if expr_to_string(r) != expr_to_string(&v) => {
-          return GrowthLimit::Value(id_expr("Indeterminate"));
-        }
-        _ => result = Some(v),
-      },
+      GrowthLimit::Value(v) => {
+        result = Some(match result {
+          Some(r) => combine_one_sided_limits(r, &v),
+          None => v,
+        });
+      }
       other => return other,
     }
   }

@@ -4589,6 +4589,33 @@ mod limit {
   use super::*;
 
   #[test]
+  fn sides_with_equivalent_symbolic_coefficients_agree() {
+    // Opposite approaches produce (1+p)/p and -((-1-p)/p).
+    assert_eq!(
+      interpret("Limit[(p+1)(1-u)/(1-u^p), u->1]").unwrap(),
+      "1 + p^(-1)"
+    );
+    assert_eq!(
+      interpret("Limit[(x+y)(1-u)/(1-u^p), u->1]").unwrap(),
+      "(x + y)/p"
+    );
+    assert_eq!(
+      interpret("Limit[(a+b) Abs[x]/x, x->0]").unwrap(),
+      "Indeterminate"
+    );
+  }
+
+  #[test]
+  fn symbolic_power_quotient_can_be_specialized_after_the_limit() {
+    // Two orders of cancellation. Substituting p before taking the limit
+    // would hide the mismatch between its one-sided symbolic coefficients.
+    let limit = "Limit[2 ((1-u^(p+1))/(1-u) - (p+1) u^p)/(1-u) /
+                        (((1-u^p)/(1-u))^2 (p+1)^2), u->1]";
+    assert_eq!(interpret(limit).unwrap(), "(p + p^2)^(-1)");
+    assert_eq!(interpret(&format!("{limit} /. p->4")).unwrap(), "1/20");
+  }
+
+  #[test]
   fn one_sided_limit_at_a_jump_is_an_exact_multiple_of_pi() {
     // Was the machine number -1.5707963267938967.
     assert_eq!(
