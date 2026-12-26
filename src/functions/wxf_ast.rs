@@ -619,9 +619,19 @@ pub fn binary_deserialize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     return unevaluated();
   };
+  deserialize_wxf(&bytes, args.get(1), "BinaryDeserialize")
+}
+
+/// Both the binary deserializer and the WXF importer read exactly one
+/// expression. A requested head wraps it before any evaluation takes place.
+pub(crate) fn deserialize_wxf(
+  bytes: &[u8],
+  head: Option<&Expr>,
+  caller: &str,
+) -> Result<Expr, InterpreterError> {
   let corrupt = || {
     crate::emit_message(&format!(
-      "BinaryDeserialize::corrupt: Serialized data ByteArray[<{}>] is corrupt and does not represent an expression.",
+      "{caller}::corrupt: Serialized data ByteArray[<{}>] is corrupt and does not represent an expression.",
       bytes.len()
     ));
     Ok(fail_expr())
@@ -630,7 +640,7 @@ pub fn binary_deserialize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return corrupt();
   }
   let mut pos = 2;
-  let Some(expr) = read_expr(&bytes, &mut pos) else {
+  let Some(expr) = read_expr(bytes, &mut pos) else {
     return corrupt();
   };
   if pos != bytes.len() {
@@ -638,7 +648,7 @@ pub fn binary_deserialize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // BinaryDeserialize[bytes, h] wraps the expression in h before it is
   // evaluated (`Hold` keeps it unevaluated).
-  let expr = match args.get(1) {
+  let expr = match head {
     Some(Expr::Identifier(h)) => Expr::FunctionCall {
       name: h.clone(),
       args: vec![expr].into(),
