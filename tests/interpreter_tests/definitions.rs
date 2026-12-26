@@ -824,6 +824,41 @@ mod pattern_nodes {
 mod extended_definitions {
   use super::*;
 
+  #[test]
+  fn assigning_delayed_ownvalues_does_not_run_their_bodies() {
+    for setup in [
+      "OwnValues[zz]={HoldPattern[zz]:>(n=n+1)}",
+      "zz:=(n=n+1);OwnValues[zz]=OwnValues[zz]",
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("n=0;{setup};{{n,zz,zz,n}}")).unwrap(),
+        "{0, 1, 2, 2}"
+      );
+    }
+  }
+
+  #[test]
+  fn extended_copy_keeps_delayed_dependencies_lazy() {
+    clear_state();
+    assert_eq!(
+      interpret("n=0;zz:=(n=n+1);f[x_]:=zz+x;
+        Language`ExtendedFullDefinition[g]=Language`ExtendedFullDefinition[f]/.f->g;
+        {n,g[10],g[10],n}").unwrap(),
+      "{0, 11, 12, 2}"
+    );
+  }
+
+  #[test]
+  fn extended_copy_preserves_an_immediate_ownvalue() {
+    clear_state();
+    assert_eq!(
+      interpret("zz=7;Language`ExtendedFullDefinition[f]=Language`ExtendedFullDefinition[zz]/.HoldPattern[zz]->f;
+        First[Last[First[Language`ExtendedDefinition[f]]]]").unwrap(),
+      "OwnValues -> HoldPattern[f] :> 7"
+    );
+  }
+
   // `Language`ExtendedDefinition` and assigning what it lists.
   #[test]
   fn matches_wolframscript() {
