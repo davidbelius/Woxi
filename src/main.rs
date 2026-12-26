@@ -1,12 +1,27 @@
 use clap::{Parser, Subcommand};
 mod jupyter;
 mod kernelspec;
+mod notebook_worker;
 mod repl;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use woxi::notebook::{CellStyle, parse_notebook};
 use woxi::{interpret, set_script_command_line, without_shebang};
+
+/// Keep the notebook's execution counter, In/Out history and statement
+/// boundaries identical across notebook transports.
+fn evaluate_cell(
+  line: i128,
+  source: &str,
+) -> impl Iterator<Item = Result<woxi::InterpretResult, woxi::InterpreterError>>
+{
+  woxi::set_system_variable("$Line", &line.to_string());
+  woxi::record_input_line(line, source);
+  woxi::split_into_statements(source)
+    .into_iter()
+    .map(|statement| woxi::interpret_with_stdout(&statement))
+}
 
 fn run_script(file: &PathBuf, args: Vec<String>) {
   let absolute_path = if file.is_absolute() {
@@ -135,6 +150,15 @@ enum Commands {
   },
   /// Start an interactive REPL session
   Repl,
+  /// Evaluate notebook cells in one persistent session over a loopback connection
+  NotebookWorker {
+    /// TCP port of the local notebook host. The worker never listens.
+    #[arg(long)]
+    connect: u16,
+    /// Identifier returned to the host before it submits any code
+    #[arg(long)]
+    session: String,
+  },
   /// Run a Wolfram Language file
   Run {
     /// The path to the Wolfram Language file to execute
@@ -319,6 +343,12 @@ fn run(cli: Cli) {
         std::process::exit(1);
       }
     },
+    Commands::NotebookWorker { connect, session } => {
+      if let Err(e) = notebook_worker::run(connect, &session) {
+        eprintln!("Notebook worker: {e}");
+        std::process::exit(1);
+      }
+    }
     Commands::Jupyter { connection_file } => {
       if let Err(e) = jupyter::run(connection_file.as_deref()) {
         eprintln!("Error starting Jupyter kernel: {e}");

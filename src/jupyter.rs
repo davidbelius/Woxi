@@ -197,12 +197,6 @@ impl WoxiKernel {
   ) -> Result<()> {
     debug!("Execute[{}]: {}", self.execution_count.0, req.code);
 
-    // Keep `$Line` in step with the cell number so `In[]` / `Out[]` and the
-    // `%` shortcuts address the same lines the notebook shows, and record
-    // the cell source so `In[n]` can re-run it.
-    woxi::set_system_variable("$Line", &self.execution_count.0.to_string());
-    woxi::record_input_line(self.execution_count.0 as i128, &req.code);
-
     // Send execute_input
     let execute_input = jupyter_protocol::ExecuteInput {
       code: req.code.clone(),
@@ -210,11 +204,10 @@ impl WoxiKernel {
     };
     self.iopub.send(execute_input.as_child_of(parent)).await?;
 
-    // Execute each statement separately (like the playground)
-    let statements = woxi::split_into_statements(&req.code);
-
-    for stmt in &statements {
-      match woxi::interpret_with_stdout(stmt) {
+    for result in
+      crate::evaluate_cell(self.execution_count.0 as i128, &req.code)
+    {
+      match result {
         Ok(result) => {
           // Print output → stream to stdout
           let trimmed_stdout = result.stdout.trim_end();

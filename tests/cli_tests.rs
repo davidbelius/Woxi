@@ -27,6 +27,110 @@ fn woxi_bin() -> PathBuf {
   path
 }
 
+#[test]
+fn notebook_worker_preserves_state_and_frames_responses() {
+  use serde_json::{Value, json};
+  use std::io::{BufRead, BufReader, Write};
+  use std::net::{Ipv4Addr, Shutdown, TcpListener};
+  use std::process::Stdio;
+  use std::time::Duration;
+
+  let host = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+  let child = Command::new(woxi_bin())
+    .args([
+      "notebook-worker",
+      "--connect",
+      &host.local_addr().unwrap().port().to_string(),
+      "--session",
+      "notebook",
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+  let (mut stream, _) = host.accept().unwrap();
+  stream
+    .set_read_timeout(Some(Duration::from_secs(10)))
+    .unwrap();
+  let mut responses = BufReader::new(stream.try_clone().unwrap()).lines();
+  let mut read = || -> Value {
+    serde_json::from_str(&responses.next().unwrap().unwrap()).unwrap()
+  };
+  assert_eq!(read(), json!({"session": "notebook"}));
+
+  // Multiple requests in one write and a split request must both work.
+  stream.write_all(b"invalid\n{\"id\":\"one\",").unwrap();
+  assert!(read()["error"].is_string());
+  writeln!(stream, r#""code":"f[x_] := x^2;\nPrint[\"λ\"]; f[9]"}}"#).unwrap();
+  let first = read();
+  assert_eq!(first["id"], "one");
+  assert_eq!(first["outputs"][0]["kind"], "print");
+  assert_eq!(first["outputs"][0]["data"].as_str().unwrap().trim(), "λ");
+  assert_eq!(first["outputs"][1]["data"], "81");
+  for (id, code) in [
+    ("two", "{%, f[4], $Line}"),
+    ("hidden", "f[3];"),
+    ("syntax", "1 + ["),
+    ("plot", "Plot[x^2,{x,-1,1}]"),
+    ("text", "f[7]"),
+    ("lines", "2 + 2\nf[2];\nf[8]"),
+    ("warnings", "1/0"),
+  ] {
+    writeln!(stream, "{}", json!({"id": id, "code": code})).unwrap();
+  }
+  let second = read();
+  assert_eq!(second["id"], "two");
+  assert_eq!(second["outputs"][0]["data"], "{81, 16, 2}");
+  let hidden = read();
+  assert_eq!(hidden["id"], "hidden");
+  assert_eq!(hidden["outputs"], json!([]));
+  let syntax = read();
+  assert_eq!(syntax["id"], "syntax");
+  assert!(syntax["error"].is_string());
+  let plot = read();
+  assert_eq!(plot["outputs"][0]["kind"], "svg");
+  assert!(
+    plot["outputs"][0]["data"]
+      .as_str()
+      .unwrap()
+      .contains("<svg")
+  );
+  let text = read();
+  assert_eq!(text["outputs"], json!([{"kind":"text","data":"49"}]));
+  let lines = read();
+  assert_eq!(
+    lines["outputs"],
+    json!([
+      {"kind":"text","data":"4"},
+      {"kind":"text","data":"64"}
+    ])
+  );
+  let warnings = read();
+  assert_eq!(warnings["outputs"][0]["kind"], "message");
+  assert_eq!(warnings["outputs"][1]["data"], "ComplexInfinity");
+  let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+  let sub = folder.join("tests");
+  for (code, expected) in [
+    (r#"FileExistsQ["cli_tests.rs"]"#, "True"),
+    ("SetDirectory[NotebookDirectory[]]; 1", "1"),
+    ("Directory[] === NotebookDirectory[]", "True"),
+  ] {
+    writeln!(
+      stream,
+      "{}",
+      json!({
+        "id": "path", "code": code, "directory": folder, "workingDirectory": sub
+      })
+    )
+    .unwrap();
+    assert_eq!(read()["outputs"][0]["data"], expected);
+  }
+  stream.shutdown(Shutdown::Write).unwrap();
+  let output = child.wait_with_output().unwrap();
+  assert!(output.status.success());
+  assert!(output.stdout.is_empty() && output.stderr.is_empty());
+}
+
 fn run_eval(args: &[&str]) -> (String, String, bool) {
   let output = Command::new(woxi_bin())
     .arg("eval")
