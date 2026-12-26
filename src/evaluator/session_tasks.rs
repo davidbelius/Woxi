@@ -112,7 +112,7 @@ fn submit(args: &[Expr]) -> Result<Expr, InterpreterError> {
       remaining,
       auto_remove,
       state: State::Running,
-    })
+    });
   });
   Ok(object)
 }
