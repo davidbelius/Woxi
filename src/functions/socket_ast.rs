@@ -2803,6 +2803,7 @@ fn end_of_file() -> Expr {
 fn read_line(
   uuid: &str,
   consume: bool,
+  deadline: Option<Instant>,
 ) -> Result<Option<String>, SocketUnusable> {
   loop {
     let found = with_registry(|reg| {
@@ -2826,12 +2827,28 @@ fn read_line(
       }
       return Ok(Some(String::from_utf8_lossy(&line[start..]).into_owned()));
     }
-    if at_eof(uuid) || fill_buffer(uuid, true)? == 0 {
-      let rest = take_buffered(uuid, None);
-      let text = String::from_utf8_lossy(&rest);
-      let text = text.trim_start_matches(['\n', '\r']);
-      return Ok((!text.is_empty()).then(|| text.to_string()));
+    // A peer sending an unterminated line can keep the socket readable.
+    if deadline.is_some_and(|end| Instant::now() >= end) && !at_eof(uuid) {
+      return Ok(None);
     }
+    if !at_eof(uuid) && fill_buffer(uuid, deadline.is_none())? > 0 {
+      continue;
+    }
+    if let Some(end) = deadline
+      && !at_eof(uuid)
+    {
+      let Some(remaining) = end.checked_duration_since(Instant::now()) else {
+        // Preserve a partial line so the next read can finish it.
+        return Ok(None);
+      };
+      drain_events();
+      std::thread::sleep(remaining.min(WAIT_SLICE));
+      continue;
+    }
+    let rest = take_buffered(uuid, None);
+    let text = String::from_utf8_lossy(&rest);
+    let text = text.trim_start_matches(['\n', '\r']);
+    return Ok((!text.is_empty()).then(|| text.to_string()));
   }
 }
 
@@ -3044,9 +3061,15 @@ fn dispatch_native(
         Ok(bytes) => Expr::String(String::from_utf8_lossy(&bytes).into_owned()),
       }))
     }
-    "ReadLine" if args.len() == 1 && socket_arg.is_some() => {
+    "ReadLine"
+      if socket_arg.is_some()
+        && args[1..]
+          .iter()
+          .all(crate::evaluator::dispatch::arg_count::is_option_arg) =>
+    {
       let uuid = socket_arg?;
-      Some(Ok(match read_line(&uuid, false) {
+      let deadline = crate::evaluator::dispatch::read_line_deadline(&args[1..]);
+      Some(Ok(match read_line(&uuid, false, deadline) {
         Err(SocketUnusable) => fail_expr(),
         Ok(None) => end_of_file(),
         Ok(Some(line)) => Expr::String(line),
@@ -3087,7 +3110,7 @@ fn dispatch_native(
             Expr::String(String::from_utf8_lossy(&[byte]).into_owned())
           }
         },
-        "String" | "Record" => match read_line(&uuid, true) {
+        "String" | "Record" => match read_line(&uuid, true, None) {
           Err(SocketUnusable) => fail_expr(),
           Ok(None) => end_of_file(),
           Ok(Some(line)) => Expr::String(line),

@@ -348,6 +348,17 @@ mod sockets {
     }
 
     #[test]
+    fn read_line_time_constraint_handles_an_idle_then_active_socket() {
+      clear_state();
+      let script = format!(
+        "{setup} empty = ReadLine[c, TimeConstraint -> 0.02];
+         WriteString[c, \"go\"]; {{empty, ReadLine[c, TimeConstraint -> 5]}}",
+        setup = echo_setup("WriteString[#[\"SourceSocket\"], \"reply\\n\"] &"),
+      );
+      assert_eq!(interpret(&script).unwrap(), "{EndOfFile, reply}");
+    }
+
+    #[test]
     fn read_line_reads_a_line_at_a_time() {
       clear_state();
       let script = format!(

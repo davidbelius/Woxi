@@ -7771,6 +7771,59 @@ mod read_line {
   use super::*;
 
   #[test]
+  fn read_line_time_constraint_on_files_and_strings() {
+    clear_state();
+    let path = temp_file("woxi_readline_deadline.txt");
+    let result = interpret(&format!(
+      r#"
+      Export["{path}", "first\nsecond\n", "Text"];
+      stream = OpenRead["{path}", DOSTextFormat -> False];
+      fileLines = Table[ReadLine[stream, TimeConstraint -> 10], 3];
+      Close[stream];
+      text = StringToStream["a\nb\nc\n"];
+      textLines = Table[ReadLine[text, {{TimeConstraint -> Infinity}}], 4];
+      Close[text];
+      {{ReadLine["{path}", TimeConstraint -> 10], fileLines, textLines,
+        Options[ReadLine]}}"#
+    ))
+    .unwrap();
+    assert_eq!(
+      result,
+      "{first, {first, second, EndOfFile}, {a, b, c, EndOfFile}, {TimeConstraint -> Infinity}}"
+    );
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn read_line_time_constraint_keeps_the_pipe_open() {
+    clear_state();
+    let result = interpret(
+      r#"
+      s = OpenRead["!printf start; sleep 0.5; echo end"];
+      before = ReadLine[s, TimeConstraint -> 0.01];
+      after = ReadLine[s, TimeConstraint -> 5];
+      last = ReadLine[s]; Close[s]; {before, after, last}"#,
+    )
+    .unwrap();
+    assert_eq!(result, "{EndOfFile, startend, EndOfFile}");
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn timed_read_line_does_not_wait_for_exit_after_the_pipe_closes() {
+    clear_state();
+    let start = std::time::Instant::now();
+    let value = interpret(
+      r#"
+      s = OpenRead["!exec 1>&-; exec sleep 5"];
+      r = ReadLine[s, TimeConstraint -> 0.05]; Close[s]; r"#,
+    )
+    .unwrap();
+    assert_eq!(value, "EndOfFile");
+    assert!(start.elapsed() < std::time::Duration::from_secs(4));
+  }
+
+  #[test]
   fn read_line_from_file() {
     clear_state();
     // Write a test file, read first line

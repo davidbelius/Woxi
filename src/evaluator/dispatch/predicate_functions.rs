@@ -2596,6 +2596,7 @@ pub fn builtin_default_options(func_name: &str) -> Vec<Expr> {
       make_rule("IncludeSingularSolutions", id("False")),
       make_rule("Method", id("Automatic")),
     ],
+    "ReadLine" => vec![make_rule("TimeConstraint", id("Infinity"))],
     // Simplify and FullSimplify differ only in their time budget.
     "Simplify" | "FullSimplify" => vec![
       make_rule_delayed("Assumptions", id("$Assumptions")),
