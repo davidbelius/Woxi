@@ -7911,6 +7911,20 @@ mod mutable_data_structures {
   }
 
   #[test]
+  fn mutable_keys_keep_their_identity_after_mutation() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"s=CreateDataStructure["HashSet"]; t=CreateDataStructure["HashTable"];
+        a=CreateDataStructure["DynamicArray"]; b=CreateDataStructure["DynamicArray"];
+        s["Insert",a]; s["Insert",b]; t["Insert",{a}->11]; t["Insert",{b}->22];
+        a["Append",1];
+        {s["Length"],s["MemberQ",a],s["MemberQ",b],t["Lookup",{a}],t["Lookup",{b}],
+         s["Remove",a],s["MemberQ",b],t["KeyDrop",{b}],t["Lookup",{a}]}"#).unwrap(),
+      "{2, True, True, 11, 22, True, True, True, 11}"
+    );
+  }
+
+  #[test]
   fn dynamic_array_displays_the_current_data() {
     clear_state();
     assert_eq!(
