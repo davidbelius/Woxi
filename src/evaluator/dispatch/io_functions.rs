@@ -1284,6 +1284,93 @@ pub(crate) fn read_line_deadline(options: &[Expr]) -> Option<Instant> {
   Instant::now().checked_add(Duration::try_from_secs_f64(seconds).ok()?)
 }
 
+/// ReadByteArray[file] reads a file without leaving a stream open. A
+/// counted read holds the position for later calls, including an unbounded
+/// read of the rest. A caller-supplied stream is always left open.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_byte_array(args: &[Expr]) -> Expr {
+  let (positional, _) = super::split_trailing_options(args);
+  let limit = match positional {
+    [_] => None,
+    [_, Expr::Integer(0)] => return Expr::List(Vec::new().into()),
+    [_, Expr::Integer(n)] if *n > 0 => {
+      Some(usize::try_from(*n).unwrap_or(usize::MAX))
+    }
+    [_, Expr::Identifier(name)] if name == "Infinity" => None,
+    [_, other] => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ReadByteArray::format: -- Message text not found -- (",
+        other,
+        ")",
+      ));
+      return fail_expr();
+    }
+    _ => return unevaluated("ReadByteArray", args),
+  };
+  let source = match &positional[0] {
+    Expr::FunctionCall { name, args } if name == "File" && args.len() == 1 => {
+      &args[0]
+    }
+    source => source,
+  };
+  let no_open = || {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ReadByteArray::noopen: Cannot open ",
+      source,
+      ".",
+    ));
+    fail_expr()
+  };
+  let id = if let Expr::String(file) = source {
+    let path = if command_file_spec(file).is_some() || crate::vfs::exists(file)
+    {
+      file.clone()
+    } else {
+      let directories = get_path_option(&args[positional.len()..]);
+      let Some(resolved) = resolve_get_target_in(file, &directories) else {
+        return no_open();
+      };
+      resolved.to_string_lossy().into_owned()
+    };
+    if limit.is_none() && open_stream_named(&path).is_none() {
+      return match io_binary_bytes(source, &path) {
+        Ok(bytes) if bytes.is_empty() => id_expr("EndOfFile"),
+        Ok(bytes) => {
+          crate::functions::string_ast::byte_array_from_bytes(&bytes)
+        }
+        Err(_) => no_open(),
+      };
+    }
+    implicit_input_stream(&path)
+  } else if let Some(id) = io_stream_id(source) {
+    Some(id)
+  } else {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ReadByteArray::stream: ",
+      source,
+      " is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+    ));
+    return unevaluated("ReadByteArray", args);
+  };
+  let Some(id) = id else {
+    return no_open();
+  };
+  let Some(position) = get_stream_position(id) else {
+    return no_open();
+  };
+  let Some(data) = get_stream_bytes(id) else {
+    return no_open();
+  };
+  if position >= data.len() {
+    return id_expr("EndOfFile");
+  }
+  let end = position
+    .saturating_add(limit.unwrap_or(usize::MAX))
+    .min(data.len());
+  set_stream_position(id, end);
+  crate::functions::string_ast::byte_array_from_bytes(&data[position..end])
+}
+
 /// Content for a line-oriented read. A command stream only pulls as much of
 /// its child's output as the next line needs, so `ReadLine` keeps working
 /// line by line on a live pipe instead of blocking until the command exits.
@@ -1687,9 +1774,8 @@ pub fn dispatch_io_functions(
     && head == "ProcessObject"
   {
     let channel = match name {
-      "Read" | "ReadLine" | "ReadString" | "BinaryRead" | "BinaryReadList" => {
-        Some("StandardOutput")
-      }
+      "Read" | "ReadLine" | "ReadString" | "ReadByteArray" | "BinaryRead"
+      | "BinaryReadList" => Some("StandardOutput"),
       "Write" | "WriteLine" | "WriteString" | "BinaryWrite" => {
         Some("StandardInput")
       }
@@ -3786,6 +3872,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       }
       return Some(Ok(args[0].clone()));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    "ReadByteArray" if !args.is_empty() => {
+      return Some(Ok(read_byte_array(args)));
+    }
     // BinaryRead[stream]                — read 1 Byte (Integer 0..255)
     // BinaryRead[stream, "Byte"]        — read 1 Byte
     // BinaryRead[stream, "Character8"]  — read 1 Char (String of length 1)
@@ -5458,10 +5548,9 @@ fn export_byte_array(args: &[Expr]) -> Result<Expr, InterpreterError> {
   else {
     return Ok(unevaluated("ExportByteArray", args));
   };
-  use base64::Engine;
-  let encoded = base64::engine::general_purpose::STANDARD
-    .encode(export_string_bytes(text, format));
-  Ok(call1("ByteArray", Expr::String(encoded)))
+  Ok(crate::functions::string_ast::byte_array_from_bytes(
+    &export_string_bytes(text, format),
+  ))
 }
 
 fn import_byte_array(args: &[Expr]) -> Result<Expr, InterpreterError> {

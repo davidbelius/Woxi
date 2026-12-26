@@ -2295,6 +2295,10 @@ pub fn builtin_default_options(func_name: &str) -> Vec<Expr> {
       make_rule("ProcessDirectory", id("Inherited")),
       make_rule("ProcessEnvironment", id("Inherited")),
     ],
+    "ReadByteArray" => vec![
+      make_rule_delayed("Path", id("$Path")),
+      make_rule_delayed("TimeConstraint", id("Infinity")),
+    ],
     "Plot" => vec![
       make_rule("AlignmentPoint", id("Center")),
       make_rule("AspectRatio", pow(id("GoldenRatio"), Expr::Integer(-1))),
