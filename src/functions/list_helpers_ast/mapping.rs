@@ -2333,7 +2333,7 @@ pub fn through_ast(
         let bound = crate::ENV.with(|e| {
           e.borrow().get(name).and_then(|v| match v {
             crate::StoredValue::ExprVal(bound_expr) => Some(bound_expr.clone()),
-            _ => None,
+            crate::StoredValue::Raw(_) => None,
           })
         });
         (
