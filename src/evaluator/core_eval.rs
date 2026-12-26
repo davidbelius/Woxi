@@ -2771,7 +2771,9 @@ fn evaluate_expr_to_expr_uncached(
       let flattened_args: Option<crate::ExprList> = if args.iter().any(|a| {
         matches!(a, Expr::FunctionCall { name: n, .. }
           if n == "Sequence" || n == "Splice")
-      }) {
+      }) && !ENV.with(|e| matches!(e.borrow().get(name),
+        Some(StoredValue::ExprVal(func)) if function_attributes(func).is_some_and(function_holds_sequences)
+      )) {
         match crate::evaluator::listable::flatten_sequences(name, args) {
           std::borrow::Cow::Borrowed(_) => None,
           std::borrow::Cow::Owned(spliced) => Some(spliced.into()),
@@ -4888,22 +4890,7 @@ fn evaluate_expr_to_expr_uncached(
                   | Expr::CurriedCall { .. }
                   | Expr::Association(_)
               ) {
-                // For Function[{params}, body, attrs] with HoldAll/HoldFirst/
-                // HoldRest, suppress argument evaluation so the function body
-                // sees the unevaluated forms.
-                let hold_attrs = function_hold_attributes(&head_value);
-                let mut prepared: Vec<Expr> = Vec::with_capacity(args.len());
-                for (i, a) in args.iter().enumerate() {
-                  let hold = hold_attrs.0
-                    || (hold_attrs.1 && i == 0)
-                    || (hold_attrs.2 && i > 0);
-                  if hold {
-                    prepared.push(a.clone());
-                  } else {
-                    prepared.push(evaluate_expr_to_expr(a)?);
-                  }
-                }
-                return apply_curried_call(&head_value, &prepared);
+                return apply_with_function_attributes(&head_value, args);
               }
             }
             _ => {}
@@ -5858,23 +5845,7 @@ fn evaluate_expr_to_expr_uncached(
         }
         _ => evaluate_expr_to_expr(func)?,
       };
-      let hold_attrs = function_hold_attributes(&evaluated_func);
-      let mut prepared: Vec<Expr> = Vec::with_capacity(args.len());
-      for (i, a) in args.iter().enumerate() {
-        let hold =
-          hold_attrs.0 || (hold_attrs.1 && i == 0) || (hold_attrs.2 && i > 0);
-        if hold {
-          prepared.push(a.clone());
-        } else {
-          prepared.push(evaluate_expr_to_expr(a)?);
-        }
-      }
-      // An argument that evaluated to `Sequence[…]` splices into the
-      // argument list, exactly as it does for a named head — this is what
-      // makes `Function[{a, b}, …][Sequence @@ {1, 2}]` bind both params.
-      let prepared =
-        crate::evaluator::listable::flatten_sequences("Function", &prepared);
-      apply_curried_call(&evaluated_func, &prepared)
+      apply_with_function_attributes(&evaluated_func, args)
     }
   }
 }
@@ -6438,31 +6409,47 @@ fn combine_binary_op_pair(
   }
 }
 
-/// Inspect a stored Function value for Hold attributes.
-/// Returns (hold_all, hold_first, hold_rest).
-fn function_hold_attributes(expr: &Expr) -> (bool, bool, bool) {
-  let attrs = match expr {
+fn function_attributes(expr: &Expr) -> Option<&Expr> {
+  match expr {
     Expr::FunctionCall { name, args }
-      if name == "Function" && args.len() >= 3 =>
+      if name == "Function" && args.len() == 3 =>
     {
       Some(&args[2])
     }
     _ => None,
-  };
-  let has = |needle: &str| -> bool {
-    match attrs {
-      Some(Expr::Identifier(s)) => s == needle,
-      Some(Expr::List(items)) => items
-        .iter()
-        .any(|e| matches!(e, Expr::Identifier(s) if s == needle)),
-      _ => false,
+  }
+}
+
+fn function_holds_sequences(attrs: &Expr) -> bool {
+  function_has_attribute(attrs, "SequenceHold")
+    || function_has_attribute(attrs, "HoldAllComplete")
+}
+
+/// A Function is subject to the same argument attributes whether a symbol
+/// holds it or it appears directly as a head.
+fn apply_with_function_attributes(
+  func: &Expr,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let attrs = function_attributes(func);
+  let has = |attr| attrs.is_some_and(|a| function_has_attribute(a, attr));
+  let all = has("HoldAll") || has("HoldAllComplete");
+  let first = all || has("HoldFirst");
+  let rest = all || has("HoldRest");
+  let mut prepared = Vec::with_capacity(args.len());
+  for (i, arg) in args.iter().enumerate() {
+    if (i == 0 && first) || (i > 0 && rest) {
+      prepared.push(arg.clone());
+    } else {
+      prepared.push(evaluate_expr_to_expr(arg)?);
     }
-  };
-  (
-    has("HoldAll") || has("HoldAllComplete"),
-    has("HoldFirst"),
-    has("HoldRest"),
-  )
+  }
+  if attrs.is_some_and(function_holds_sequences) {
+    return apply_curried_call(func, &prepared);
+  }
+  let args =
+    crate::evaluator::listable::flatten_sequences("Function", &prepared);
+  apply_curried_call(func, &args)
 }
 
 /// Determines whether a comparison chain should stay as a single node or

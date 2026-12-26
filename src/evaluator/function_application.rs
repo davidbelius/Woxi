@@ -418,13 +418,13 @@ fn serialized_spec_rank(spec: &Expr) -> usize {
 }
 
 /// Whether the attribute argument of `Function[params, body, attrs]` (a
-/// symbol or a list of symbols) contains `Listable`.
-fn function_attrs_listable(attrs: &Expr) -> bool {
+/// symbol or a list of symbols) contains the given attribute.
+pub(crate) fn function_has_attribute(attrs: &Expr, attr: &str) -> bool {
   match attrs {
-    Expr::Identifier(s) => s == "Listable",
+    Expr::Identifier(s) => s == attr,
     Expr::List(items) => items
       .iter()
-      .any(|i| matches!(i, Expr::Identifier(s) if s == "Listable")),
+      .any(|i| matches!(i, Expr::Identifier(s) if s == attr)),
     _ => false,
   }
 }
@@ -3670,7 +3670,7 @@ body,
           } = pure_fn
             && fname == "Function"
             && fargs.len() == 3
-            && function_attrs_listable(&fargs[2])
+            && function_has_attribute(&fargs[2], "Listable")
           {
             let ranks: Vec<usize> = match func_args.get(1) {
               Some(Expr::List(items)) => {
@@ -4283,7 +4283,7 @@ body,
       } else if name == "Function" && func_args.len() >= 2 {
         // Function[{params...}, body, attrs?][args...] — substitute params
         // with args in body and evaluate. Hold attributes on the 3rd arg
-        // are honored by the caller (see function_hold_attributes); here
+        // are honored by the caller (see apply_with_function_attributes); here
         // we just bind and evaluate.
         let params: Vec<String> = match &func_args[0] {
           Expr::List(items) => items
@@ -4296,7 +4296,7 @@ body,
           Expr::Identifier(n) => vec![n.clone()],
           _ => Vec::new(),
         };
-        if func_args.len() == 3 && function_attrs_listable(&func_args[2]) {
+        if func_args.len() == 3 && function_has_attribute(&func_args[2], "Listable") {
           let threads = vec![true; args.len()];
           if let Some(rows) = listable_thread_args(args, &threads) {
             let mut results = Vec::with_capacity(rows.len());
