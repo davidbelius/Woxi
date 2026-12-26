@@ -3154,6 +3154,13 @@ fn evaluate_expr_to_expr_uncached(
                 evaluated_args.push(evaluate_expr_to_expr(a)?);
               }
             }
+            // As for Set and SetDelayed, a single index on an association
+            // identifies an entry rather than a DownValue.
+            if let [key] = evaluated_args.as_slice()
+              && crate::unset_association_entry(head, key)
+            {
+              return Ok(null_expr());
+            }
             let target = Expr::FunctionCall {
               name: head.clone(),
               args: evaluated_args.clone().into(),

@@ -4763,6 +4763,30 @@ mod unset_function {
   use super::*;
 
   #[test]
+  fn unset_association_key_evaluates_the_key_but_not_delayed_values() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"n=0; a=<|"a"->2,"b":>n++|>; k="a";
+        {Unset[a[k]],Keys[a],Unset[a["absent"]],Keys[a],
+         Unset[a["b"]],Keys[a],n}"#
+      )
+      .unwrap(),
+      "{Null, {b}, Null, {b}, Null, {}, 0}"
+    );
+  }
+
+  #[test]
+  fn unset_association_key_inside_a_scope() {
+    clear_state();
+    assert_eq!(
+      interpret("Block[{a=<||>}, a[2]=9; {a[2],Unset[a[2]],Keys[a],a[2]}]")
+        .unwrap(),
+      "{9, Null, {}, Missing[KeyAbsent, 2]}"
+    );
+  }
+
+  #[test]
   fn unset_removes_variable() {
     assert_eq!(interpret("x = 5; Unset[x]; x").unwrap(), "x");
   }
