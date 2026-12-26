@@ -1,6 +1,8 @@
 use super::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{Duration, Instant};
 
 // Stream registry for open streams (InputStream/OutputStream)
 #[derive(Clone, Debug)]
@@ -39,6 +41,9 @@ enum StreamKind {
 struct CommandStreamState {
   child: Option<std::process::Child>,
   reader: Option<std::io::BufReader<std::process::ChildStdout>>,
+  // A timed read must leave any partially read line available to the next
+  // call. Only start a reader thread when a deadline is requested.
+  lines: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
   buffer: Vec<u8>,
   eof: bool,
 }
@@ -86,6 +91,7 @@ fn spawn_command_stream(command: &str) -> std::io::Result<CommandStreamState> {
   Ok(CommandStreamState {
     child: Some(child),
     reader,
+    lines: None,
     buffer: Vec::new(),
     eof: false,
   })
@@ -149,40 +155,70 @@ fn run_command_with_input(command: &str, input: &[u8]) -> bool {
 fn command_stream_finish(state: &mut CommandStreamState) {
   state.eof = true;
   state.reader = None;
+  // Closing stdout need not mean the process has exited. A timed read
+  // cannot wait for the child here. Close will reap a still-running one.
+  if state.lines.take().is_some()
+    && let Some(child) = state.child.as_mut()
+    && matches!(child.try_wait(), Ok(None))
+  {
+    return;
+  }
   if let Some(mut child) = state.child.take() {
     let _ = child.wait();
   }
 }
 
-/// Pull one more line of the child's output into the buffer.
-/// Returns `false` once the command's output is exhausted.
+/// Pull one more line of output. A timeout does not close the stream.
 #[cfg(not(target_arch = "wasm32"))]
-fn command_stream_read_line(state: &mut CommandStreamState) -> bool {
-  use std::io::BufRead;
+fn command_stream_read_line(
+  state: &mut CommandStreamState,
+  deadline: Option<Instant>,
+) -> bool {
+  use std::sync::mpsc::{self, RecvTimeoutError};
+  fn next(reader: &mut impl std::io::BufRead) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    (reader.read_until(b'\n', &mut line).ok()? > 0).then_some(line)
+  }
   if state.eof {
     return false;
   }
-  let Some(reader) = state.reader.as_mut() else {
-    command_stream_finish(state);
-    return false;
+  if deadline.is_some()
+    && let Some(mut reader) = state.reader.take()
+  {
+    let (tx, rx) = mpsc::sync_channel(0);
+    std::thread::spawn(move || {
+      while let Some(line) = next(&mut reader) {
+        if tx.send(line).is_err() {
+          break;
+        }
+      }
+    });
+    state.lines = Some(rx);
+  }
+  let line = match (&state.lines, deadline) {
+    (Some(rx), Some(end)) => {
+      match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        Ok(line) => Some(line),
+        Err(RecvTimeoutError::Timeout) => return false,
+        Err(RecvTimeoutError::Disconnected) => None,
+      }
+    }
+    (Some(rx), None) => rx.recv().ok(),
+    (None, _) => state.reader.as_mut().and_then(next),
   };
-  let mut chunk: Vec<u8> = Vec::new();
-  match reader.read_until(b'\n', &mut chunk) {
-    Ok(0) | Err(_) => {
-      command_stream_finish(state);
-      false
-    }
-    Ok(_) => {
-      state.buffer.extend_from_slice(&chunk);
-      true
-    }
+  if let Some(line) = line {
+    state.buffer.extend_from_slice(&line);
+    true
+  } else {
+    command_stream_finish(state);
+    false
   }
 }
 
 /// Pull the rest of the child's output into the buffer.
 #[cfg(not(target_arch = "wasm32"))]
 fn command_stream_read_all(state: &mut CommandStreamState) {
-  while command_stream_read_line(state) {}
+  while command_stream_read_line(state, None) {}
 }
 
 /// Stop a command stream that is closed before its output ran out, so a
@@ -192,6 +228,7 @@ fn command_stream_read_all(state: &mut CommandStreamState) {
 fn command_stream_close(state: &RefCell<CommandStreamState>) {
   let mut state = state.borrow_mut();
   state.reader = None;
+  state.lines = None;
   if let Some(mut child) = state.child.take() {
     let _ = child.kill();
     let _ = child.wait();
@@ -1209,11 +1246,32 @@ fn get_stream_bytes(id: usize) -> Option<Vec<u8>> {
   }
 }
 
+/// TimeConstraint limits the wait for input. File and string streams
+/// already supply a complete buffer. Pipes and sockets can remain live
+/// between calls, so use one deadline across all reads of a line.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_line_deadline(options: &[Expr]) -> Option<Instant> {
+  fn constraint(options: &[Expr]) -> Option<&Expr> {
+    options.iter().find_map(|opt| match opt {
+      Expr::List(list) => constraint(list),
+      Expr::Rule { pattern, replacement } | Expr::RuleDelayed { pattern, replacement }
+        if matches!(&**pattern, Expr::Identifier(s) | Expr::String(s) if s == "TimeConstraint") => Some(&**replacement),
+      _ => None,
+    })
+  }
+  let seconds =
+    crate::functions::math_ast::try_eval_to_f64(constraint(options)?)?;
+  Instant::now().checked_add(Duration::try_from_secs_f64(seconds).ok()?)
+}
+
 /// Content for a line-oriented read. A command stream only pulls as much of
 /// its child's output as the next line needs, so `ReadLine` keeps working
 /// line by line on a live pipe instead of blocking until the command exits.
 #[cfg(not(target_arch = "wasm32"))]
-fn get_stream_line_content(id: usize) -> Option<(String, usize)> {
+fn get_stream_line_content(
+  id: usize,
+  deadline: Option<Instant>,
+) -> Option<(String, usize)> {
   if let Some((StreamKind::Command(state), position)) = get_stream_kind(id) {
     let mut state = state.borrow_mut();
     // Wait for a whole line past the separators a previous ReadLine left
@@ -1227,7 +1285,12 @@ fn get_stream_line_content(id: usize) -> Option<(String, usize)> {
       rest[start..].contains(&b'\n')
     };
     while !state.eof && !has_line(&state.buffer) {
-      command_stream_read_line(&mut state);
+      if deadline.is_some_and(|end| Instant::now() >= end) {
+        return None;
+      }
+      if !command_stream_read_line(&mut state, deadline) && !state.eof {
+        return None;
+      }
     }
     return Some((
       String::from_utf8_lossy(&state.buffer).into_owned(),
@@ -4131,23 +4194,32 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // ReadLine[stream] — read one line from a stream
     // ReadLine["file"] — read first line from a file
     #[cfg(not(target_arch = "wasm32"))]
-    "ReadLine" if args.len() == 1 => {
+    "ReadLine"
+      if !args.is_empty() && args[1..].iter().all(arg_count::is_option_arg) =>
+    {
+      let deadline = read_line_deadline(&args[1..]);
       let (content, position, stream_id) = match &args[0] {
         // ReadLine["file"] — read the first line from a file directly;
         // ReadLine["!cmd"] — the first line of the command's output.
         Expr::String(path) => {
-          let content = match command_file_spec(path) {
-            Some(command) => run_command_capture(command),
-            None => std::fs::read_to_string(crate::vfs::resolve(path)).ok(),
-          };
-          if let Some(content) = content {
-            (content, 0usize, None)
+          let content = if command_file_spec(path).is_some() {
+            open_read_stream(path).map(|id| {
+              let result = get_stream_line_content(id, deadline);
+              if let Some((_, StreamKind::Command(state))) = close_stream(id) {
+                command_stream_close(&state);
+              }
+              result.map_or_default(|(content, _)| content)
+            })
           } else {
+            std::fs::read_to_string(crate::vfs::resolve(path)).ok()
+          };
+          let Some(content) = content else {
             crate::emit_message(&format!(
               "OpenRead::noopen: Cannot open {path}."
             ));
             return Some(Ok(fail_expr()));
-          }
+          };
+          (content, 0usize, None)
         }
         Expr::FunctionCall {
           name: stream_head,
@@ -4155,7 +4227,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         } if stream_head == "InputStream" && stream_args.len() == 2 => {
           if let Expr::Integer(id) = &stream_args[1] {
             let id = *id as usize;
-            match get_stream_line_content(id) {
+            match get_stream_line_content(id, deadline) {
               Some((content, pos)) => (content, pos, Some(id)),
               None => {
                 return Some(Ok(id_expr("EndOfFile")));
