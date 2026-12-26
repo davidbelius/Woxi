@@ -19066,7 +19066,7 @@ pub(crate) fn character_encoding_option(
   Ok(found)
 }
 
-fn percent_encode_with(s: &str, charset: ByteCharset) -> String {
+pub(crate) fn percent_encode_with(s: &str, charset: ByteCharset) -> String {
   let mut result = String::with_capacity(s.len() * 3);
   for byte in &charset.encode(s) {
     match *byte {
