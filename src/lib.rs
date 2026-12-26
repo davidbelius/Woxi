@@ -2666,7 +2666,8 @@ pub fn set_association_entry(
 /// associated value, since that could trigger a delayed rule.
 pub(crate) fn unset_association_entry(name: &str, key: &syntax::Expr) -> bool {
   let key = syntax::expr_to_string(key);
-  ENV.with_borrow_mut(|env| {
+  ENV.with(|e| {
+    let mut env = e.borrow_mut();
     match env.get_mut(name) {
       Some(StoredValue::Association(pairs)) => {
         pairs.retain(|(k, _)| *k != key);
