@@ -1055,6 +1055,25 @@ mod pattern_matching {
     }
 
     #[test]
+    fn held_list_head_matches_braces_in_either_direction() {
+      assert_eq!(
+        interpret("MatchQ[Hold[{x,y}], Hold[List[__Symbol]]]").unwrap(),
+        "True"
+      );
+      assert_eq!(
+        interpret("MatchQ[Hold[List[x,y]], Hold[{a_,b_}]]").unwrap(),
+        "True"
+      );
+      assert_eq!(
+        interpret(
+          "Replace[Hold[{x,y}=z], Hold[Set[List[a__Symbol],b_]] :> Hold[a,b]]"
+        )
+        .unwrap(),
+        "Hold[x, y, z]"
+      );
+    }
+
+    #[test]
     fn power_pattern_non_matching() {
       // Pattern doesn't match non-power expressions
       assert_eq!(

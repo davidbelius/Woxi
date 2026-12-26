@@ -6253,7 +6253,17 @@ fn match_pattern_impl(
         None
       }
     }
+    Expr::FunctionCall { name, args } if name == "List" => {
+      match_pattern_impl(expr, &Expr::List(args.clone()))
+    }
     Expr::List(pat_items) => {
+      // Holding prevents evaluation of List[...] to the brace syntax.
+      // Both spellings have the same children and matching rules.
+      if let Expr::FunctionCall { name, args } = expr
+        && name == "List"
+      {
+        return match_pattern_impl(&Expr::List(args.clone()), pattern);
+      }
       if let Expr::List(expr_items) = expr {
         // Check if any pattern item is a sequence pattern
         let has_sequence = pat_items.iter().any(acts_as_sequence);
