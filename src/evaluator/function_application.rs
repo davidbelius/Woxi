@@ -918,68 +918,6 @@ fn split_by_head(expr: &Expr, head: &str) -> Vec<Expr> {
   }
 }
 
-/// Apply Apply operation on AST (func @@ list)
-pub fn apply_apply_ast(
-  func: &Expr,
-  list: &Expr,
-) -> Result<Expr, InterpreterError> {
-  // Delegate the "what are this expression's parts" question to the same
-  // helper the bracket form `Apply[f, list]` uses (`apply_ast` below), so a
-  // head this operator doesn't special-case itself — notably `Rule`/
-  // `RuleDelayed` (`f @@ (a -> b)` -> `f[a, b]`) and `Association` — still
-  // gets the same parts both forms agree are its children.
-  let items: crate::ExprList = if let Expr::Association(pairs) = list {
-    pairs.iter().map(|(_, v)| v.clone()).collect()
-  } else {
-    match crate::functions::list_helpers_ast::expr_children(list) {
-      Some(items) => items.into(),
-      // Atoms have no children; Apply on an atom returns the atom unchanged
-      None => return Ok(list.clone()),
-    }
-  };
-
-  // Apply converts List[a, b, c] to func[a, b, c]
-  match func {
-    Expr::Identifier(func_name) => {
-      // Resolve variable holding a function name: f = Plus; f @@ {1,2} → 3
-      let name = resolve_identifier_to_func_name(func_name)
-        .unwrap_or_else(|| func_name.clone());
-      // Build `name[items]` and evaluate it through the full pipeline so the
-      // new head's attributes govern argument evaluation: a non-holding head
-      // evaluates items the source head kept unevaluated
-      // (List @@ Hold[1 + 1] -> {2}), while a holding head leaves them
-      // untouched (Hold @@ Hold[1 + 1] -> Hold[1 + 1]).
-      evaluate_expr_to_expr(&Expr::FunctionCall { name, args: items })
-    }
-    Expr::Function { body } => {
-      // Anonymous function applied to a list
-      // For single-arg anonymous functions, apply to first element
-      if items.len() == 1 {
-        apply_function_to_arg(func, &items[0])
-      } else {
-        // Multiple args - substitute each slot
-        let substituted = crate::syntax::substitute_slots(body, &items);
-        evaluate_expr_to_expr(&substituted)
-      }
-    }
-    Expr::NamedFunction { params, body, .. } => {
-      // Named-parameter function applied to list items
-      let bindings: Vec<(&str, &Expr)> = params
-        .iter()
-        .zip(items.iter())
-        .map(|(p, a)| (p.as_str(), a))
-        .collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
-      evaluate_expr_to_expr(&substituted)
-    }
-    // Apply replaces the head of `list` with the whole `func`, whatever it
-    // is: `g[a] @@ {1, 2}` → `g[a][1, 2]`, `Composition[f, g] @@ {1, 2}` →
-    // `f[g[1, 2]]`. Build the curried application and evaluate it so
-    // applicable heads reduce while inert heads stay symbolic.
-    _ => apply_curried_call(func, &items),
-  }
-}
-
 /// Apply MapApply operation on AST (f @@@ {{a, b}, {c, d}} -> {f[a, b], f[c, d]})
 pub fn apply_map_apply_ast(
   func: &Expr,
@@ -1001,7 +939,7 @@ pub fn apply_map_apply_ast(
   // MapApply applies func to each sublist
   let results: Result<Vec<Expr>, InterpreterError> = items
     .iter()
-    .map(|item| apply_apply_ast(func, item))
+    .map(|item| crate::functions::list_helpers_ast::apply_ast(func, item))
     .collect();
 
   Ok(Expr::List(results?.into()))

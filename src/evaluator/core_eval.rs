@@ -5225,7 +5225,10 @@ fn evaluate_expr_to_expr_uncached(
       // rather than mis-associating as `f + g[1, 2]`.
       let evaluated_func = evaluate_expr_to_expr(func)?;
       let evaluated_list = evaluate_expr_to_expr(list)?;
-      apply_apply_ast(&evaluated_func, &evaluated_list)
+      crate::functions::list_helpers_ast::apply_ast(
+        &evaluated_func,
+        &evaluated_list,
+      )
     }
     Expr::MapApply { func, list } => {
       let evaluated_list = evaluate_expr_to_expr(list)?;

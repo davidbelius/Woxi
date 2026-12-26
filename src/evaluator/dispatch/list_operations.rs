@@ -7188,13 +7188,11 @@ pub fn dispatch_list_operations(
       ));
     }
     "Apply" if (2..=4).contains(&args.len()) => {
-      // Unevaluated protects an argument until Apply consumes it. Replace
-      // the inner head, letting the new head decide which parts to evaluate.
+      if args.len() == 2 {
+        return Some(list_helpers_ast::apply_ast(&args[0], &args[1]));
+      }
       let func = crate::evaluator::strip_unevaluated_ref(&args[0]);
       let expr = crate::evaluator::strip_unevaluated_ref(&args[1]);
-      if args.len() == 2 {
-        return Some(list_helpers_ast::apply_ast(func, expr));
-      }
       let levels = crate::evaluator::strip_unevaluated_ref(&args[2]);
       if args.len() == 3 {
         return Some(list_helpers_ast::apply_at_level_ast(func, expr, levels));
