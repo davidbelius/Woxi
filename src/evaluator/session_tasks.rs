@@ -83,7 +83,8 @@ fn submit(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some(next) = Instant::now().checked_add(interval) else {
     return Ok(fail_expr());
   };
-  let Expr::String(id) = evaluate_function_call_ast("CreateUUID", &[])? else {
+  let Expr::String(ref id) = evaluate_function_call_ast("CreateUUID", &[])?
+  else {
     return Ok(fail_expr());
   };
   let auto_remove = !matches!(crate::functions::graphics::option_value(&args[1..], "AutoRemove"),
@@ -91,7 +92,7 @@ fn submit(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let object = call1(
     "TaskObject",
     Expr::Association(vec![
-      (str_expr("TaskUUID"), str_expr(&id)),
+      (str_expr("TaskUUID"), str_expr(id)),
       (str_expr("TaskEnvironment"), str_expr("Session")),
       (str_expr("TaskType"), str_expr(kind)),
       (
@@ -103,7 +104,7 @@ fn submit(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
   TASKS.with_borrow_mut(|tasks| {
     tasks.push(Task {
-      id,
+      id: id.clone(),
       object: object.clone(),
       body: body.clone(),
       interval,
