@@ -860,111 +860,7 @@ fn take_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
-  let (items, head): (&[Expr], Option<&str>) = match list {
-    Expr::List(items) => (items.as_slice(), None),
-    // A rational and a complex number are atoms, not the `Rational[n, d]`
-    // and `Plus[…]` they are stored as, so they fall through to the message.
-    Expr::FunctionCall { name: h, args }
-      if !crate::evaluator::part_extraction::is_atomic_number_expr(list) =>
-    {
-      (args.as_slice(), Some(h.as_str()))
-    }
-    _ => {
-      if let Some((from, to)) = spec_range(n) {
-        take_drop_message("Take", from, to, list);
-      }
-      return Ok(call("Take", vec![list.clone(), n.clone()]));
-    }
-  };
-
-  // Helper to wrap result in the original head.
-  let wrap = |v: Vec<Expr>| -> Expr {
-    match head {
-      Some(h) => call(h, v),
-      None => Expr::List(v.into()),
-    }
-  };
-
-  // An empty sequence spec `{}` is the empty range: Take takes nothing.
-  if matches!(n, Expr::List(spec) if spec.is_empty()) {
-    return Ok(wrap(Vec::new()));
-  }
-
-  // Handle None: an empty take
-  if matches!(n, Expr::Identifier(name) if name == "None") {
-    return Ok(wrap(Vec::new()));
-  }
-
-  // Handle Take[list, {start, end}] and Take[list, {start, end, step}]
-  if let Expr::List(spec) = n {
-    // `{k}` is the one-position range `{k, k}`.
-    let spec: &[Expr] = match spec.as_slice() {
-      [k] => &[k.clone(), k.clone()],
-      _ => spec,
-    };
-    if spec.len() >= 2 {
-      let len = items.len() as i128;
-      // UpTo[k] endpoints clamp to the list length.
-      let endpoint = |e: &Expr| -> Option<i128> {
-        upto_count(e)
-          .map(|k| k.min(len))
-          .or_else(|| expr_to_i128(e))
-      };
-      if let (Some(start), Some(end)) = (endpoint(&spec[0]), endpoint(&spec[1]))
-      {
-        let step = if spec.len() == 3 {
-          expr_to_i128(&spec[2]).unwrap_or(1)
-        } else {
-          1
-        };
-        if let Some(positions) = step_range_positions(len, start, end, step) {
-          return Ok(wrap(
-            positions.into_iter().map(|i| items[i].clone()).collect(),
-          ));
-        }
-        if step != 0 {
-          take_drop_message("Take", start, end, list);
-          return Ok(call("Take", vec![list.clone(), n.clone()]));
-        }
-      }
-    }
-    return Ok(call("Take", vec![list.clone(), n.clone()]));
-  }
-
-  // Handle UpTo[n]: take up to n elements (clamp to list length)
-  if let Some(max_count) = upto_count(n) {
-    let actual = max_count.min(items.len() as i128) as usize;
-    return Ok(wrap(items[..actual].to_vec()));
-  }
-
-  let Some(count) = expr_to_i128(n) else {
-    return Ok(call("Take", vec![list.clone(), n.clone()]));
-  };
-
-  let len = items.len() as i128;
-  if count >= 0 {
-    if count > len {
-      // Print warning to stderr and return unevaluated
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        &format!("Take::take: Cannot take positions 1 through {count} in "),
-        list,
-        ".",
-      ));
-      return Ok(call("Take", vec![list.clone(), n.clone()]));
-    }
-    Ok(wrap(items[..count as usize].to_vec()))
-  } else {
-    if -count > len {
-      // Print warning to stderr and return unevaluated
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        &format!("Take::take: Cannot take positions {count} through -1 in "),
-        list,
-        ".",
-      ));
-      return Ok(call("Take", vec![list.clone(), n.clone()]));
-    }
-    Ok(wrap(items[items.len() - (-count) as usize..].to_vec()))
-  }
+  Ok(select_sequence(list, n, Selection::Take))
 }
 
 /// AST-based Drop: drop first n elements.
@@ -1015,103 +911,120 @@ pub fn drop_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
-  let (items, drop_head): (&[Expr], Option<&str>) = match list {
-    Expr::List(items) => (items.as_slice(), None),
-    // See `take_ast`: an atomic number keeps its parts to itself.
-    Expr::FunctionCall { name: h, args }
-      if !crate::evaluator::part_extraction::is_atomic_number_expr(list) =>
-    {
-      (args.as_slice(), Some(h.as_str()))
-    }
-    _ => {
-      if let Some((from, to)) = spec_range(n) {
-        take_drop_message("Drop", from, to, list);
+  Ok(select_sequence(list, n, Selection::Drop))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Selection {
+  Take,
+  Drop,
+}
+
+fn select_sequence(list: &Expr, spec: &Expr, op: Selection) -> Expr {
+  use crate::functions::string_ast::{byte_array_bytes, byte_array_from_bytes};
+
+  // A ByteArray is a sequence of bytes, not a one-element expression
+  // containing its Base64 representation. Expand it to integers only for
+  // diagnostics, keeping ordinary packet slices in compact storage.
+  let bytes = byte_array_bytes(list);
+  let result = if let Some(items) = &bytes {
+    select_items(items, spec, op).map(|v| byte_array_from_bytes(&v))
+  } else {
+    match list {
+      Expr::List(items) => {
+        select_items(items.as_slice(), spec, op).map(|v| Expr::List(v.into()))
       }
-      return Ok(call("Drop", vec![list.clone(), n.clone()]));
+      Expr::FunctionCall { name, args }
+        if !crate::evaluator::part_extraction::is_atomic_number_expr(list) =>
+      {
+        select_items(args.as_slice(), spec, op).map(|v| call(name, v))
+      }
+      _ => Err(spec_range(spec)),
     }
   };
-
-  let wrap_drop = |v: Vec<Expr>| -> Expr {
-    match drop_head {
-      Some(h) => call(h, v),
-      None => Expr::List(v.into()),
-    }
+  let range = match result {
+    Ok(value) => return value,
+    Err(range) => range,
   };
-
-  let len = items.len() as i128;
-
-  // Handle None (drop nothing) and All (drop everything)
-  if matches!(n, Expr::Identifier(name) if name == "None") {
-    return Ok(list.clone());
-  }
-  if matches!(n, Expr::Identifier(name) if name == "All") {
-    return Ok(wrap_drop(Vec::new()));
-  }
-  // An empty sequence spec `{}` drops nothing (used per dimension, e.g.
-  // Drop[matrix, {}, {1}] drops only the first column).
-  if matches!(n, Expr::List(spec) if spec.is_empty()) {
-    return Ok(list.clone());
-  }
-
-  // UpTo[k] endpoints clamp to the list length.
-  let endpoint = |e: &Expr| -> Option<i128> {
-    upto_count(e)
-      .map(|k| k.min(len))
-      .or_else(|| expr_to_i128(e))
+  let name = match op {
+    Selection::Take => "Take",
+    Selection::Drop => "Drop",
   };
-
-  // Drop[list, {k}], Drop[list, {m, n}] and Drop[list, {m, n, s}]: the
-  // positions Take would pick, validated the same way (a zero step was
-  // already reported as ::seqs).
-  if let Expr::List(spec) = n {
-    let bounds = match spec.as_slice() {
-      [k] => expr_to_i128(k).map(|k| (k, k, 1)),
-      [m, n_end] => endpoint(m).zip(endpoint(n_end)).map(|(m, e)| (m, e, 1)),
-      [m, n_end, step] => endpoint(m)
-        .zip(endpoint(n_end))
-        .zip(expr_to_i128(step))
-        .map(|((m, e), s)| (m, e, s)),
-      _ => None,
+  if let Some((from, to)) = range {
+    let expanded;
+    let source = if let Some(bytes) = bytes {
+      expanded = Expr::List(
+        bytes
+          .into_iter()
+          .map(|b| Expr::Integer(b.into()))
+          .collect::<Vec<_>>()
+          .into(),
+      );
+      &expanded
+    } else {
+      list
     };
-    if let Some((m, n_end, step)) = bounds {
-      let Some(positions) = step_range_positions(len, m, n_end, step) else {
-        take_drop_message("Drop", m, n_end, list);
-        return Ok(call("Drop", vec![list.clone(), n.clone()]));
+    take_drop_message(name, from, to, source);
+  }
+  call(name, vec![list.clone(), spec.clone()])
+}
+
+/// Use the same indexing rules for bytes and general expressions. On
+/// failure the optional range supplies the bounds for ::take or ::drop.
+fn select_items<T: Clone>(
+  items: &[T],
+  n: &Expr,
+  op: Selection,
+) -> Result<Vec<T>, Option<(i128, i128)>> {
+  let len = items.len() as i128;
+  let take = op == Selection::Take;
+  let count = match n {
+    Expr::Identifier(name) if name == "All" => len,
+    Expr::Identifier(name) if name == "None" => 0,
+    Expr::List(spec) if spec.is_empty() => 0,
+    Expr::List(spec) => {
+      let endpoint = |e: &Expr| -> Option<i128> {
+        upto_count(e)
+          .map(|k| k.min(len))
+          .or_else(|| expr_to_i128(e))
       };
+      let bounds = match spec.as_slice() {
+        [k] => expr_to_i128(k).map(|k| (k, k, 1)),
+        [m, end] => endpoint(m).zip(endpoint(end)).map(|(m, e)| (m, e, 1)),
+        [m, end, step] => endpoint(m)
+          .zip(endpoint(end))
+          .zip(expr_to_i128(step))
+          .map(|((m, e), s)| (m, e, s)),
+        _ => None,
+      };
+      let (from, to, step) = bounds.ok_or(None)?;
+      let positions = step_range_positions(len, from, to, step)
+        .ok_or((step != 0).then_some((from, to)))?;
+      if take {
+        return Ok(positions.into_iter().map(|i| items[i].clone()).collect());
+      }
       let to_drop: std::collections::HashSet<usize> =
         positions.into_iter().collect();
-      let result: Vec<Expr> = items
-        .iter()
-        .enumerate()
-        .filter(|(idx, _)| !to_drop.contains(idx))
-        .map(|(_, item)| item.clone())
-        .collect();
-      return Ok(wrap_drop(result));
+      return Ok(
+        items
+          .iter()
+          .enumerate()
+          .filter(|(idx, _)| !to_drop.contains(idx))
+          .map(|(_, item)| item.clone())
+          .collect(),
+      );
     }
-    return Ok(call("Drop", vec![list.clone(), n.clone()]));
-  }
-
-  // Handle UpTo[n]: drop min(n, len) elements from the front.
-  if let Some(max_count) = upto_count(n) {
-    let drop_count = max_count.min(len) as usize;
-    return Ok(wrap_drop(items[drop_count..].to_vec()));
-  }
-
-  let Some(count) = expr_to_i128(n) else {
-    return Ok(call("Drop", vec![list.clone(), n.clone()]));
+    _ => upto_count(n)
+      .map(|k| k.min(len))
+      .or_else(|| expr_to_i128(n))
+      .ok_or(None)?,
   };
-
   if count.unsigned_abs() > len.unsigned_abs() {
-    let (from, to) = if count >= 0 { (1, count) } else { (count, -1) };
-    take_drop_message("Drop", from, to, list);
-    return Ok(call("Drop", vec![list.clone(), n.clone()]));
+    return Err(Some(if count >= 0 { (1, count) } else { (count, -1) }));
   }
-  if count >= 0 {
-    Ok(wrap_drop(items[count as usize..].to_vec()))
-  } else {
-    let keep = (len + count) as usize;
-    Ok(wrap_drop(items[..keep].to_vec()))
-  }
+  let boundary = if count >= 0 { count } else { len + count };
+  let (left, right) = items.split_at(boundary as usize);
+  Ok(if take == (count >= 0) { left } else { right }.to_vec())
 }
 
 /// Drop[list, rows, cols] — 3-argument Drop.
