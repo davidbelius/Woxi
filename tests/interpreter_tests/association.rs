@@ -1171,6 +1171,30 @@ mod value_q {
   }
 
   #[test]
+  fn value_q_observes_the_last_unset_and_only_own_values_on_bare_symbols() {
+    clear_state();
+    assert_eq!(interpret(r#"f[1]="x"; before={ValueQ[f[2]],ValueQ[f],ValueQ[h[f]],ValueQ[h[f[2]]]};
+        f[1]=.; {before,ValueQ[f[2]],ValueQ[f],ValueQ[h[f]]}"#).unwrap(),
+        "{{True, False, True, True}, False, False, False}");
+  }
+
+  #[test]
+  fn value_q_inspects_held_children_without_running_them() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "i=0;t:=(i++;1);{ValueQ[t],ValueQ[h[t]],ValueQ[Hold[t]],ValueQ[i++],i}"
+      )
+      .unwrap(),
+      "{True, True, True, True, 0}"
+    );
+    assert_eq!(interpret("key=1; {ValueQ[f[key]],ValueQ[f[g[key]]],ValueQ[{key}],ValueQ[1+1],ValueQ[f[1]]}").unwrap(),
+        "{True, True, True, True, False}");
+    assert_eq!(interpret("k /: ff[k]=1;{ValueQ[k],ValueQ[k[1]],ValueQ[f[k]],ValueQ[ff],ValueQ[f[ff]]}").unwrap(),
+        "{False, True, True, False, False}");
+  }
+
+  #[test]
   fn value_q_specific_downvalue() {
     assert_eq!(
       interpret("Foo[5] = \"five\"; ValueQ[Foo[5]]").unwrap(),

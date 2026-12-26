@@ -1,5 +1,50 @@
 use super::*;
 
+fn has_own_value(name: &str) -> bool {
+  name == "I"
+    || super::predicate_functions::has_system_own_value(name)
+    || ENV.with(|e| e.borrow().contains_key(name))
+}
+
+/// Unlike a bare symbol, a held composite expression can have a value
+/// through any symbol in it. Inspect definitions without running the call
+/// or any of its arguments. A definition need not match these arguments.
+fn contains_defined_symbol(expr: &Expr) -> bool {
+  let name = match expr {
+    Expr::Identifier(s)
+    | Expr::Constant(s)
+    | Expr::FunctionCall { name: s, .. } => s.as_str(),
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(_, _)
+    | Expr::String(_) => return false,
+    _ => &crate::evaluator::get_expr_head(expr),
+  };
+  if has_own_value(name)
+    || crate::FUNC_DEFS.with(|m| {
+      m.borrow()
+        .get(name)
+        .is_some_and(|defs| defs.iter().any(|d| !d.is_up_value()))
+    })
+    || crate::MEMO_VALUES
+      .with(|m| m.borrow().get(name).is_some_and(|defs| !defs.is_empty()))
+    || crate::UPVALUES
+      .with(|m| m.borrow().get(name).is_some_and(|defs| !defs.is_empty()))
+    || crate::evaluator::SUB_VALUES
+      .with(|m| m.borrow().get(name).is_some_and(|defs| !defs.is_empty()))
+  {
+    return true;
+  }
+  // Numeric primitives and built-ins with evaluation rules count too.
+  // Merely being a System symbol (List, Hold, True, etc.) is insufficient.
+  let builtin = matches!(name, "Print" | "Association")
+    || crate::evaluator::get_builtin_attributes(name)
+      .contains(Attributes::NumericFunction)
+    || super::arg_count::get_arg_count_range(name).is_some();
+  builtin || crate::syntax::any_child(expr, contains_defined_symbol)
+}
+
 /// Resolve an `In[…]` / `Out[…]` argument list to the input line it names.
 ///
 /// Returns the argument as written (`None` for the bare `In[]` / `Out[]`
@@ -1247,29 +1292,11 @@ pub fn dispatch_evaluation_control(
       )));
     }
     "ValueQ" if args.len() == 1 => {
-      // ValueQ[head[args...]] is True iff `head` has any OwnValues or
-      // DownValues (matching wolframscript). For a bare symbol the same
-      // rule applies. Note: this does NOT require the specific
-      // call-site to match an existing rule — any definition on the head
-      // is enough.
-      let head_name: Option<&str> = match &args[0] {
-        Expr::Identifier(sym) | Expr::Constant(sym) => Some(sym.as_str()),
-        Expr::FunctionCall { name, .. } => Some(name.as_str()),
-        _ => None,
+      let present = match &args[0] {
+        Expr::Identifier(name) | Expr::Constant(name) => has_own_value(name),
+        expr => contains_defined_symbol(expr),
       };
-      if let Some(sym) = head_name {
-        if sym == "I" || super::predicate_functions::has_system_own_value(sym) {
-          return Some(Ok(bool_expr(true)));
-        }
-        let has_value = ENV.with(|e| e.borrow().contains_key(sym));
-        let has_func = crate::FUNC_DEFS.with(|m| m.borrow().contains_key(sym));
-        // Memoized literal definitions (e.g. `Foo[5] = "five"`) live in
-        // MEMO_VALUES, not FUNC_DEFS, but still count as a DownValue.
-        let has_memo =
-          crate::MEMO_VALUES.with(|m| m.borrow().contains_key(sym));
-        return Some(Ok(bool_expr(has_value || has_func || has_memo)));
-      }
-      return Some(Ok(bool_expr(false)));
+      return Some(Ok(bool_expr(present)));
     }
     "Piecewise" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::control_flow_ast::piecewise_ast(args));
