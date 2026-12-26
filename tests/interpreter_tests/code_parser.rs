@@ -376,6 +376,49 @@ mod bracketed_runs_are_grouped {
   use super::*;
 
   #[test]
+  fn infix_continuations_stay_in_their_statement_and_retain_the_source() {
+    clear_state();
+    interpret("Needs[\"CodeParser`\"]").unwrap();
+    for (source, breaks) in [
+      ("x :=\n  y\nz = 1", "{{9, 9}}"),
+      (
+        "f[x_] := (* wait *)\n\n x +\n 1;\ng[x_] :=\n f[x];\ng[4]",
+        "{{30, 30}, {46, 46}}",
+      ),
+      ("a /@\n b\nc ->\n d\n", "{{8, 8}, {16, 16}}"),
+      ("x\n+1", "{{2, 2}}"),
+      ("x &&\ny ||\nz\n2", "{{12, 12}}"),
+      ("v =\n {a,\nb};\nw=2", "{{13, 13}}"),
+    ] {
+      let input = wl_string(source);
+      let concrete = format!(
+        "CodeParser`CodeConcreteParse[{input}, CodeParser`SourceConvention->\"SourceCharacterIndex\"][[2]]"
+      );
+      assert_eq!(
+        interpret(&format!(
+          "Cases[{concrete}, LeafNode[Token`Newline,_,m_] :> Lookup[m,Source,Nothing]]"
+        )).unwrap(), breaks, "{source}"
+      );
+      assert_eq!(
+        interpret(&format!(
+          "StringJoin[Cases[{concrete}, LeafNode[_, s_, _] :> s, Infinity]] === {input}"
+        )).unwrap(), "True", "{source}"
+      );
+    }
+  }
+
+  #[test]
+  fn infix_nodes_span_the_operands_and_internal_newlines() {
+    clear_state();
+    assert_eq!(
+      interpret("Needs[\"CodeParser`\"]\nCases[CodeParser`CodeConcreteParse[\
+        \"x :=\\n  y\\nz = 1\", CodeParser`SourceConvention->\"SourceCharacterIndex\"][[2]], \
+        BinaryNode[k_,_,m_] :> {k,Lookup[m,Source,Nothing]}]").unwrap(),
+      "{{SetDelayed, {1, 8}}, {Set, {10, 14}}}"
+    );
+  }
+
+  #[test]
   fn a_newline_inside_a_bracket_is_not_at_the_top_level() {
     clear_state();
     assert_eq!(

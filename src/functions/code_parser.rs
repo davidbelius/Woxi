@@ -63,20 +63,24 @@ struct Token {
 impl Token {
   /// The `Source` value this token reports under `convention`.
   fn source(&self, convention: Convention) -> Expr {
+    self.through(self, convention)
+  }
+
+  fn through(&self, last: &Self, convention: Convention) -> Expr {
     match convention {
       Convention::CharacterIndex => Expr::List(
         vec![
           Expr::Integer(self.first as i128),
           // `past` is one beyond the token; the convention names the last
           // character itself, so an empty token reports its own start.
-          Expr::Integer(self.past.max(self.first + 1) as i128 - 1),
+          Expr::Integer(last.past.max(self.first + 1) as i128 - 1),
         ]
         .into(),
       ),
       Convention::LineColumn => Expr::List(
         vec![
           line_column(self.start_line_column),
-          line_column(self.end_line_column),
+          line_column(last.end_line_column),
         ]
         .into(),
       ),
@@ -966,7 +970,9 @@ fn group_tokens(
   convention: Convention,
 ) -> Vec<Expr> {
   let mut nodes: Vec<Expr> = Vec::new();
+  let mut spans = Vec::new();
   while *index < tokens.len() {
+    let start = *index;
     let token = &tokens[*index];
     if closer == Some(token.kind.as_str()) {
       nodes.push(token.to_leaf_node(convention));
@@ -974,7 +980,6 @@ fn group_tokens(
       return nodes;
     }
     if let Some((kind, inner_closer)) = group_kind(&token.kind) {
-      let opened_at = *index;
       let mut children = vec![token.to_leaf_node(convention)];
       *index += 1;
       children.extend(group_tokens(
@@ -983,41 +988,228 @@ fn group_tokens(
         Some(inner_closer),
         convention,
       ));
-      let group = Token {
-        kind: kind.to_string(),
-        text: String::new(),
-        first: tokens[opened_at].first,
-        past: tokens[*index - 1].past,
-        start_line_column: tokens[opened_at].start_line_column,
-        end_line_column: tokens[*index - 1].end_line_column,
-      };
-      nodes.push(call(
+      nodes.push(concrete_node(
         "CodeParser`GroupNode",
-        vec![
-          id_expr(kind),
-          Expr::List(children.into()),
-          Expr::Association(vec![(
-            id_expr("CodeParser`Source"),
-            group.source(convention),
-          )]),
-        ],
+        kind,
+        children,
+        token.through(&tokens[*index - 1], convention),
       ));
     } else {
       nodes.push(token.to_leaf_node(convention));
       *index += 1;
     }
+    if closer.is_none() {
+      spans.push((&tokens[start], &tokens[*index - 1]));
+    }
   }
-  nodes
+  if closer.is_none() {
+    group_statements(nodes, spans, convention)
+  } else {
+    nodes
+  }
+}
+
+fn concrete_node(
+  head: &str,
+  kind: &str,
+  children: Vec<Expr>,
+  source: Expr,
+) -> Expr {
+  call(
+    head,
+    vec![
+      id_expr(kind),
+      Expr::List(children.into()),
+      Expr::Association(vec![(id_expr("CodeParser`Source"), source)]),
+    ],
+  )
+}
+
+/// Concrete syntax keeps operators such as subtraction and division instead
+/// of converting them to their algebraic forms. These are the node tags
+/// reported by CodeParser for the corresponding infix tokens.
+fn concrete_operator(text: &str) -> Option<(&'static str, &'static str)> {
+  let binary = "CodeParser`BinaryNode";
+  let infix = "CodeParser`InfixNode";
+  Some(match text {
+    ";" => (infix, "CompoundExpression"),
+    "=" => (binary, "Set"),
+    ":=" => (binary, "SetDelayed"),
+    "^=" => (binary, "UpSet"),
+    "^:=" => (binary, "UpSetDelayed"),
+    "+=" => (binary, "AddTo"),
+    "-=" => (binary, "SubtractFrom"),
+    "*=" => (binary, "TimesBy"),
+    "/=" => (binary, "DivideBy"),
+    "//" => (binary, "CodeParser`BinarySlashSlash"),
+    "/." => (binary, "ReplaceAll"),
+    "//." => (binary, "ReplaceRepeated"),
+    "->" => (binary, "Rule"),
+    ":>" => (binary, "RuleDelayed"),
+    "<->" => (binary, "TwoWayRule"),
+    "/;" => (binary, "Condition"),
+    "~~" => (infix, "StringExpression"),
+    ":" => (binary, "Pattern"),
+    "|" => (infix, "Alternatives"),
+    "||" => (infix, "Or"),
+    "&&" => (infix, "And"),
+    "==" | "!=" | "<" | ">" | "<=" | ">=" => {
+      (infix, "CodeParser`InfixInequality")
+    }
+    "===" => (infix, "SameQ"),
+    "=!=" => (infix, "UnsameQ"),
+    "+" | "-" => (infix, "Plus"),
+    "*" => (infix, "Times"),
+    "/" => (binary, "Divide"),
+    "." => (infix, "Dot"),
+    "**" => (infix, "NonCommutativeMultiply"),
+    "^" => (binary, "Power"),
+    "<>" => (infix, "StringJoin"),
+    "/@" => (binary, "Map"),
+    "//@" => (binary, "MapAll"),
+    "@@" => (binary, "Apply"),
+    "@@@" => (binary, "MapApply"),
+    "@" => (binary, "CodeParser`BinaryAt"),
+    _ => return None,
+  })
+}
+
+/// The start or end of an operand, both in the output and in the source.
+type Boundary<'a> = (usize, &'a Token);
+
+struct Operator {
+  head: &'static str,
+  kind: &'static str,
+  precedence: f64,
+  right_associative: bool,
+}
+
+impl Operator {
+  fn from_token(token: &Token) -> Option<Self> {
+    use crate::syntax::{OperatorPosition, box_operator_token};
+    let text = token.text.as_str();
+    let (head, kind) = concrete_operator(text)?;
+    Some(Self {
+      head,
+      kind,
+      precedence: box_operator_token(text, OperatorPosition::Infix)?,
+      right_associative: matches!(
+        text,
+        "=" | ":=" | "^=" | "^:=" | "->" | ":>" | "^" | "@"
+      ),
+    })
+  }
+
+  fn chains_with(&self, next: &Self) -> bool {
+    self.head == "CodeParser`InfixNode" && self.kind == next.kind
+  }
+}
+
+/// Reduce completed operators, leaving any trailing trivia outside the node.
+/// The stack only holds unresolved operators, so a long sum or product can
+/// be grouped without recursively walking its operands or copying its tree.
+fn reduce_operators<'a>(
+  nodes: &mut Vec<Expr>,
+  stack: &mut Vec<(Operator, Boundary<'a>)>,
+  (mut past, last): Boundary<'a>,
+  next: Option<&Operator>,
+  convention: Convention,
+) -> Option<Boundary<'a>> {
+  let mut start = None;
+  while let Some((op, _)) = stack.last() {
+    if let Some(next) = next
+      && (op.precedence < next.precedence
+        || (op.precedence <= next.precedence && next.right_associative)
+        || op.chains_with(next))
+    {
+      break;
+    }
+    let (op, (index, first)) = stack.pop().unwrap();
+    let children = nodes.drain(index..past).collect();
+    nodes.insert(
+      index,
+      concrete_node(
+        op.head,
+        op.kind,
+        children,
+        first.through(last, convention),
+      ),
+    );
+    past = index + 1;
+    start = Some((index, first));
+  }
+  start
+}
+
+/// Group top-level infix expressions. A newline while an operator is waiting
+/// for an operand is part of that expression, even across comments and blank
+/// lines. A semicolon, in contrast, admits an implicit Null on its right.
+fn group_statements<'a>(
+  nodes: Vec<Expr>,
+  spans: Vec<(&'a Token, &'a Token)>,
+  convention: Convention,
+) -> Vec<Expr> {
+  let mut result = Vec::with_capacity(nodes.len());
+  let mut pending: Vec<(Operator, Boundary<'a>)> = Vec::new();
+  let mut operand = None;
+  let mut end = None;
+  // An extra boundary at EOF closes the last statement.
+  for item in nodes.into_iter().zip(spans).map(Some).chain([None]) {
+    if item
+      .as_ref()
+      .is_none_or(|(_, (tok, _))| tok.kind == "Token`Newline")
+    {
+      let waiting = operand.is_none() && !pending.is_empty();
+      let semicolon = pending
+        .last()
+        .is_some_and(|(op, _)| op.kind == "CompoundExpression");
+      if (!waiting || semicolon || item.is_none())
+        && let Some(boundary) = end.take()
+      {
+        reduce_operators(&mut result, &mut pending, boundary, None, convention);
+        operand = None;
+      }
+      if let Some((newline, _)) = item {
+        result.push(newline);
+      }
+      continue;
+    }
+    let (node, (first, last)) = item.unwrap();
+    if matches!(first.kind.as_str(), "Whitespace" | "Token`Comment") {
+      result.push(node);
+      continue;
+    }
+    if let (Some(start), Some(boundary), Some(op)) =
+      (operand, end, Operator::from_token(first))
+    {
+      let start = reduce_operators(
+        &mut result,
+        &mut pending,
+        boundary,
+        Some(&op),
+        convention,
+      )
+      .unwrap_or(start);
+      if !pending
+        .last()
+        .is_some_and(|(prev, _)| prev.chains_with(&op))
+      {
+        pending.push((op, start));
+      }
+      operand = None;
+    } else {
+      operand.get_or_insert((result.len(), first));
+    }
+    result.push(node);
+    end = Some((result.len(), last));
+  }
+  result
 }
 
 /// `CodeParser`CodeConcreteParse[source]` — the concrete tree.
 ///
-/// The children are the tokens themselves, except that a bracketed run is
-/// collected under the `GroupNode` it belongs to. That is what makes the
-/// *top* level of the tree the top level of the source: WLX cuts a `.wlx`
-/// file at the newlines it finds there, and a newline inside a bracket is
-/// not a place a statement ends. A fuller implementation would go on to
-/// group the operator nodes as well.
+/// WLX cuts a `.wlx` file at the newlines at the top level of this tree.
+/// Bracketed runs and infix expressions own their internal newlines.
 pub fn code_concrete_parse(source: &str, convention: Convention) -> Expr {
   let tokens = tokenize(source);
   let mut index = 0;
