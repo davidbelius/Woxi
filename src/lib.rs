@@ -894,11 +894,19 @@ pub fn get_notebook_directory() -> Option<String> {
 // When true, emit_message prints to stdout instead of stderr (matching wolframscript behavior)
 thread_local! {
     static MESSAGES_TO_STDOUT: RefCell<bool> = const { RefCell::new(false) };
+    static CAPTURE_MESSAGES_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Enable/disable routing messages to stdout (for eval mode, matching wolframscript).
 pub fn set_messages_to_stdout(enabled: bool) {
   MESSAGES_TO_STDOUT.with(|f| *f.borrow_mut() = enabled);
+}
+
+/// Deliver diagnostics through `InterpretResult::warnings` alone. A notebook
+/// worker's host may never read its process pipes. Duplicating diagnostics
+/// there can block evaluation once an OS pipe fills.
+pub fn set_capture_messages_only(enabled: bool) {
+  CAPTURE_MESSAGES_ONLY.set(enabled);
 }
 
 // Quiet level: when > 0, message printing is suppressed
@@ -1451,7 +1459,7 @@ fn emit_message_core(msg: &str) -> (bool, Option<String>) {
     }
     MESSAGE_LIST.with(|m| m.borrow_mut().push("General::stop".to_string()));
   }
-  if is_quiet() || filtered {
+  if is_quiet() || filtered || CAPTURE_MESSAGES_ONLY.get() {
     return (false, None);
   }
   let to_stdout = MESSAGES_TO_STDOUT.with(|f| *f.borrow());
@@ -3980,7 +3988,7 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
 
   // Print consolidated unimplemented-function warning to stderr (top-level only)
   // Uses get_warnings_for_display() to avoid re-printing messages already shown by emit_message.
-  if depth == 0 {
+  if depth == 0 && !CAPTURE_MESSAGES_ONLY.get() {
     for w in get_warnings_for_display() {
       eprintln!("{w}");
     }

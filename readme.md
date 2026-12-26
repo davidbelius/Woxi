@@ -152,6 +152,44 @@ woxi repl
 ```
 
 
+### Local notebook worker
+
+A notebook host such as WLJS can keep a Woxi session alive across cells.
+Bind a TCP listener on `127.0.0.1` with an OS-assigned port, generate a
+unique session ID, and start a child process with these arguments.
+
+```sh
+woxi notebook-worker --connect "$port" --session "$session"
+```
+
+The worker connects to that port on IPv4 loopback. It sends
+`{"session":"<session ID>"}` first. Check the ID before sending code.
+Closing the connection ends the session. Use a separate worker for each
+kernel and send only trusted code. The process has regular local file access.
+
+Each request and response is one newline-terminated UTF-8 JSON object.
+For example, these are two requests in the same session.
+
+```jsonl
+{"id":"a","code":"square[t_] := t^2;"}
+{"id":"b","code":"square[7]"}
+```
+
+The responses preserve the request IDs.
+
+```jsonl
+{"id":"a","outputs":[]}
+{"id":"b","outputs":[{"kind":"text","data":"49"}]}
+```
+
+Outputs have a `kind` of `text`, `print`, `message`, or `svg`, and string
+`data`. An evaluation failure returns `id` and `error` and leaves the worker
+ready for another cell. Requests can also specify an absolute `directory`
+for `NotebookDirectory[]` and an optional `workingDirectory` for relative
+paths. Changing the working directory in a cell persists until the host
+switches to another base directory.
+
+
 ### Jupyter Notebook
 
 You can also use Woxi in Jupyter notebooks.
