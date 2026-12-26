@@ -13,7 +13,7 @@ thread_local! {
 }
 
 pub(crate) fn clear() {
-  OBJECTS.with_borrow_mut(|objects| objects.clear());
+  OBJECTS.with_borrow_mut(FxHashMap::clear);
 }
 
 #[derive(Default)]
