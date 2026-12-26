@@ -10732,6 +10732,41 @@ mod to_string_bigfloat {
   }
 }
 
+mod byte_array_part {
+  use super::*;
+
+  #[test]
+  fn span_reads_bytes_and_keeps_the_packed_head() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"b=ByteArray[{70,69,68,67,66,65}]; {Head[b[[1;;4]]],Normal[b[[1;;4]]],Normal[b[[-1;;2;;-2]]],Normal[b[[;;-2]]]}"#).unwrap(),
+      "{ByteArray, {70, 69, 68, 67}, {65, 67, 69}, {70, 69, 68, 67, 66}}"
+    );
+  }
+
+  #[test]
+  fn empty_slices_and_position_lists_keep_the_byte_array_head() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"b=ByteArray[{7,8,9}]; {b[[{}]], b[[1;;0]], b[[4;;]], Head[b[[{2,2}]]], Normal[b[[{-1,1,1}]]], b[[{0,1}]]}"#).unwrap(),
+      "{ByteArray[<0>], ByteArray[<0>], ByteArray[<0>], ByteArray, {9, 7, 7}, {List, 7}}"
+    );
+    assert_eq!(
+      interpret("Quiet[b[[{4}]]]").unwrap(),
+      "ByteArray[<3>][[{4}]]"
+    );
+  }
+
+  #[test]
+  fn a_packet_can_be_split_at_a_byte_separator() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"b=StringToByteArray["GET /\r\n\r\n"]; {ByteArrayToString[b[[;;5]]], Normal[b[[6;;9]]], Normal[b[[10;;]]]}"#).unwrap(),
+      "{GET /, {13, 10, 13, 10}, {}}"
+    );
+  }
+}
+
 mod cases {
   use super::super::case_helpers::assert_case;
 

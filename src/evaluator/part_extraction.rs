@@ -1,4 +1,5 @@
 use super::*;
+use crate::functions::string_ast::{byte_array_bytes, byte_array_from_bytes};
 
 fn expr_to_i64(expr: &Expr) -> Option<i64> {
   match expr {
@@ -88,14 +89,14 @@ fn span_endpoint(e: &Expr, len: i64) -> Option<i64> {
   }
 }
 
-fn extract_span_from_items(
+fn extract_span_from_items<T: Clone>(
   expr: &Expr,
   index: &Expr,
-  items: &[Expr],
+  items: &[T],
   start_expr: &Expr,
   end_expr: &Expr,
   step_expr: Option<&Expr>,
-  rebuild: impl FnOnce(Vec<Expr>) -> Expr,
+  rebuild: impl FnOnce(Vec<T>) -> Expr,
 ) -> Result<Expr, InterpreterError> {
   let len = items.len() as i64;
   let start_raw = if matches!(start_expr, Expr::Identifier(s) if s == "All") {
@@ -719,6 +720,11 @@ pub fn extract_part_ast(
   // No parts at all are the head applied to nothing, for an atom too:
   // `(-1)[[{}]]` is `Integer[]` and `(a -> b)[[{}]]` is `Rule[]`.
   if matches!(index, Expr::List(items) if items.is_empty())
+    && byte_array_bytes(expr).is_some()
+  {
+    return Ok(byte_array_from_bytes(&[]));
+  }
+  if matches!(index, Expr::List(items) if items.is_empty())
     && !matches!(expr, Expr::List(_) | Expr::Association(_))
     && crate::functions::dataset_ast::dataset_contents(expr).is_none()
   {
@@ -762,7 +768,7 @@ pub fn extract_part_ast(
     && is_part_atom(expr)
   {
     let head = crate::evaluator::pattern_matching::get_expr_head(expr);
-    return extract_span_from_items(
+    return extract_span_from_items::<Expr>(
       expr,
       index,
       &[],
@@ -1713,6 +1719,19 @@ fn extract_part_ast_rest(
     && name == "Span"
     && (args.len() == 2 || args.len() == 3)
   {
+    // Index the decoded payload, never the single base64 argument. Use
+    // the ordinary span rules without boxing every byte as an expression.
+    if let Some(bytes) = byte_array_bytes(expr) {
+      return extract_span_from_items(
+        expr,
+        index,
+        &bytes,
+        &args[0],
+        &args[1],
+        args.get(2),
+        |selected| byte_array_from_bytes(&selected),
+      );
+    }
     match expr {
       Expr::List(items) => {
         return extract_span_from_items(
@@ -1797,7 +1816,12 @@ fn extract_part_ast_rest(
         );
         return Ok(part_take_unevaluated(expr, index));
       }
-      if let Some(len) = positional_length(expr) {
+      let bytes = byte_array_bytes(expr);
+      if let Some(len) = bytes
+        .as_ref()
+        .map(Vec::len)
+        .or_else(|| positional_length(expr))
+      {
         let positions: Option<Vec<i64>> =
           indices.iter().map(simple_position).collect();
         if let Some(positions) = positions {
@@ -1815,6 +1839,27 @@ fn extract_part_ast_rest(
             );
             return Ok(part_take_unevaluated(expr, index));
           }
+          if let Some(bytes) = bytes {
+            // Position zero selects the head of the unpacked byte list.
+            let at =
+              |i: i64| bytes[if i < 0 { len + i } else { i - 1 } as usize];
+            if positions.contains(&0) {
+              return Ok(Expr::List(
+                positions
+                  .into_iter()
+                  .map(|i| {
+                    if i == 0 {
+                      id_expr("List")
+                    } else {
+                      Expr::Integer(at(i) as i128)
+                    }
+                  })
+                  .collect(),
+              ));
+            }
+            let selected: Vec<_> = positions.into_iter().map(at).collect();
+            return Ok(byte_array_from_bytes(&selected));
+          }
           // All positions valid: extract each part and keep the head of the
           // original expression (f[a,b,c][[{1,3}]] -> f[a, c]).
           let mut results = Vec::with_capacity(indices.len());
@@ -1824,7 +1869,7 @@ fn extract_part_ast_rest(
           return Ok(rewrap_part_list(expr, results));
         }
       }
-      // Fallback: non-positional expression (e.g. ByteArray) or non-integer
+      // Fallback: non-positional expression or non-integer
       // index entries — extract each part under a List head (legacy behavior).
       let mut results = Vec::new();
       for idx_expr in indices {
@@ -1858,21 +1903,14 @@ fn extract_part_ast_rest(
       }
       // ByteArray["base64"] indexes into the decoded byte sequence,
       // matching wolframscript: ByteArray[{1, 25, 3}][[2]] -> 25.
-      if name == "ByteArray"
-        && args.len() == 1
-        && let Expr::String(b64) = &args[0]
-      {
-        use base64::Engine;
-        let engine = base64::engine::general_purpose::STANDARD;
-        if let Ok(bytes) = engine.decode(b64) {
-          let len = bytes.len() as i64;
-          let actual_idx = if idx < 0 { len + idx } else { idx - 1 };
-          if actual_idx >= 0 && actual_idx < len {
-            return Ok(Expr::Integer(bytes[actual_idx as usize] as i128));
-          }
-          part_missing_warn(&idx.to_string(), expr);
-          return Ok(part_take_unevaluated(expr, index));
+      if let Some(bytes) = byte_array_bytes(expr) {
+        let len = bytes.len() as i64;
+        let actual_idx = if idx < 0 { len + idx } else { idx - 1 };
+        if actual_idx >= 0 && actual_idx < len {
+          return Ok(Expr::Integer(bytes[actual_idx as usize] as i128));
         }
+        part_missing_warn(&idx.to_string(), expr);
+        return Ok(part_take_unevaluated(expr, index));
       }
       let len = args.len() as i64;
       let actual_idx = if idx < 0 { len + idx } else { idx - 1 };

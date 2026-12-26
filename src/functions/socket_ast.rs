@@ -21,6 +21,10 @@
 //! through [`SocketEntry::read_buffer`] so a short read leaves the rest
 //! addressable for the next one.
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::string_ast::{
+  byte_array_bytes, byte_array_from_bytes as byte_array,
+};
 use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2537,23 +2541,6 @@ fn byte_list(expr: &Expr) -> Option<Vec<u8>> {
   }
 }
 
-/// The bytes of a `ByteArray[…]`.
-#[cfg(not(target_arch = "wasm32"))]
-fn byte_array_bytes(expr: &Expr) -> Option<Vec<u8>> {
-  match expr {
-    Expr::FunctionCall { name, args }
-      if name == "ByteArray" && args.len() == 1 =>
-    {
-      let Expr::String(b64) = &args[0] else {
-        return None;
-      };
-      use base64::Engine;
-      base64::engine::general_purpose::STANDARD.decode(b64).ok()
-    }
-    _ => None,
-  }
-}
-
 /// Whether `value` passes the check wolframscript applies to `kind`.
 #[cfg(not(target_arch = "wasm32"))]
 fn option_value_ok(kind: OptionKind, value: &Expr) -> bool {
@@ -2781,15 +2768,6 @@ const LISTENER_ENCODING: &str = "UTF8";
 // ---------------------------------------------------------------------------
 
 /// The byte array expression for `bytes`.
-#[cfg(not(target_arch = "wasm32"))]
-fn byte_array(bytes: &[u8]) -> Expr {
-  use base64::Engine;
-  call1(
-    "ByteArray",
-    Expr::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
-  )
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 fn end_of_file() -> Expr {
   id_expr("EndOfFile")
