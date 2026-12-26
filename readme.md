@@ -189,6 +189,25 @@ for `NotebookDirectory[]` and an optional `workingDirectory` for relative
 paths. Changing the working directory in a cell persists until the host
 switches to another base directory.
 
+Hosts that render numeric sliders can include a `controlOwner` string
+identifying the input cell. Reusing it retires that cell's previous
+controls. An eligible `Manipulate` then produces a `manipulate` item
+whose `data` contains a worker-local `widget` ID, a `controls` array
+and an `initial` text or SVG frame. Each slider has a label, minimum
+(`min`), maximum (`max`), optional `step`, `initial` position and
+`reversed` flag. Other hosts continue to receive the expression as text.
+
+To redraw, send the widget ID and the ordered numeric slider positions.
+For example, an update and its response might look like this.
+
+```jsonl
+{"id":"c","widget":"b:0","values":[4]}
+{"id":"c","frame":{"kind":"text","data":"16"}}
+```
+
+The worker retains the expression. Updates do not consume an input line
+or replace output history. After a restart, evaluate the cell again.
+
 
 ### Jupyter Notebook
 
