@@ -7935,6 +7935,25 @@ mod unevaluated {
     );
   }
 
+  #[test]
+  fn pure_function_sequence_hold() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "a = 5;
+        f = Function[{x}, HoldComplete[x], SequenceHold];
+        g = Function[{x}, HoldComplete[x], {HoldAllComplete}];
+        k = Function[{x}, HoldComplete[x], {SequenceHold, HoldFirst}];
+        {Function[{x}, HoldComplete[x], SequenceHold][Sequence[a,b]],
+         f[Sequence[a,b]], g[Sequence[a,b]], k[Sequence[a,b]],
+         Function[{x}, HoldComplete[x], HoldAll][Sequence[a,b]],
+         Function[{x}, HoldComplete[x]][Sequence[a,b]]}"
+      )
+      .unwrap(),
+      "{HoldComplete[Sequence[5, b]], HoldComplete[Sequence[5, b]], HoldComplete[Sequence[a, b]], HoldComplete[Sequence[a, b]], HoldComplete[a], HoldComplete[5]}"
+    );
+  }
+
   // Regression: a pure function whose body wraps a Sequence in Unevaluated
   // (the standard Demonstrations idiom for conditionally splicing several
   // items into a list) must substitute its Slot without prematurely
