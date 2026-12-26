@@ -2406,20 +2406,27 @@ fn set_ownvalues_from_rules(
   sym: &str,
   value: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  let rules: Vec<Expr> = match value {
-    Expr::List(items) => items.to_vec(),
-    other => vec![other.clone()],
+  // ExtendedDefinition uses a single bare rule for an immediate own
+  // value, but wraps delayed values in a list. OwnValues itself lists
+  // delayed rules even when the original assignment was immediate.
+  let rules = match value {
+    Expr::List(items) => items.as_slice(),
+    other => std::slice::from_ref(other),
   };
   // The assignment names the whole list, so an empty one leaves the symbol
   // with no own value at all.
   crate::ENV.with(|e| e.borrow_mut().remove(sym));
-  for rule in &rules {
-    let replacement = match rule {
-      Expr::Rule { replacement, .. }
-      | Expr::RuleDelayed { replacement, .. } => (**replacement).clone(),
+  for rule in rules {
+    let (replacement, delayed) = match rule {
+      Expr::Rule { replacement, .. } => (replacement, false),
+      Expr::RuleDelayed { replacement, .. } => {
+        (replacement, matches!(value, Expr::List(_)))
+      }
       _ => continue,
     };
-    set_ast(&id_expr(sym), &replacement)?;
+    // Rule has already evaluated its right side. Re-evaluating it here
+    // would also force RuleDelayed while copying a definition graph.
+    store_definition(&id_expr(sym), replacement, delayed)?;
   }
   Ok(null_expr())
 }
