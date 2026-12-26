@@ -2027,6 +2027,25 @@ mod eigenvalues {
   use super::*;
   use crate::interpreter_tests::case_helpers::assert_case;
 
+  #[test]
+  fn graded_symmetric_matrices_keep_the_small_eigenvalues() {
+    // Rounded from the eigensystem of the exact moment matrix. Its largest
+    // eigenvalue is about 8.9e12. Row/column order must not cost the two
+    // smallest eigenvalues several significant digits.
+    for indices in ["{1,2,3,4}", "{3,1,4,2}", "{4,3,2,1}"] {
+      let values = interpret(&format!(
+        "Module[{{m=Table[(3 (i+j))!/(i+j)!,{{i,0,3}},{{j,0,3}}],idx={indices}}}, \
+         Take[Sort[Eigenvalues[N[m[[idx,idx]]]]],2]]"
+      )).unwrap();
+      let values: Vec<f64> = values[1..values.len() - 1]
+        .split(", ")
+        .map(|x| x.parse().unwrap())
+        .collect();
+      assert!((values[0] - 0.8300202864753748).abs() < 1e-10, "{values:?}");
+      assert!((values[1] - 118.87813373110475).abs() < 1e-8, "{values:?}");
+    }
+  }
+
   // A real machine matrix lists a conjugate pair upper half first.
   #[test]
   fn machine_conjugate_pair_order() {

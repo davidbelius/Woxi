@@ -9070,7 +9070,21 @@ fn symmetric_eigenvalues(matrix: &[Vec<f64>], n: usize) -> Option<Vec<f64>> {
   if n < 3 || !symmetric {
     return None;
   }
-  let mut a = matrix.to_vec();
+  // On a graded matrix, reducing a small column first mixes the largest
+  // entries into the remaining small ones. Later reflections then subtract
+  // nearly equal large numbers. Start with the largest diagonal entries,
+  // applying the same permutation to both axes to preserve the spectrum.
+  // Never disturb an already tridiagonal matrix: it needs no reflections.
+  let tridiagonal =
+    (2..n).all(|i| matrix[i][..i - 1].iter().all(|&v| v == 0.0));
+  let mut order: Vec<_> = (0..n).collect();
+  if !tridiagonal {
+    order.sort_by(|&i, &j| matrix[j][j].abs().total_cmp(&matrix[i][i].abs()));
+  }
+  let mut a: Vec<Vec<_>> = order
+    .iter()
+    .map(|&i| order.iter().map(|&j| matrix[i][j]).collect())
+    .collect();
   // `d` is the diagonal, `e[i]` the entry coupling rows i and i + 1.
   let mut d = vec![0.0f64; n];
   let mut e = vec![0.0f64; n];
