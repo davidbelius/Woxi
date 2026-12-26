@@ -3698,7 +3698,6 @@ fn evaluate_function_call_ast_inner(
     } else {
       ctx.clone()
     };
-    crate::push_context(resolved.clone());
     // BeginPackage also re-points $ContextPath to
     // `[pkg`, extras…, "System`"]` so symbols defined inside the
     // package are read from the new context. Begin doesn't touch
@@ -3712,6 +3711,9 @@ fn evaluate_function_call_ast_inner(
           if let Expr::String(extra) = item {
             path.push(extra.clone());
             load_needed_context(extra)?;
+            // Dependencies are needed in the caller's scope in declaration
+            // order. Already visible contexts keep their positions.
+            crate::prepend_to_context_path(extra);
           }
         }
       }
@@ -3720,6 +3722,7 @@ fn evaluate_function_call_ast_inner(
       // Register the new context so `$Packages` reflects it.
       crate::register_package(resolved.clone());
     }
+    crate::push_context(resolved.clone());
     return Ok(Expr::String(resolved));
   }
   // End[] pops the context stack and returns the ended context
@@ -3727,10 +3730,9 @@ fn evaluate_function_call_ast_inner(
     let ctx = crate::pop_context().unwrap_or_else(|| "Global`".to_string());
     return Ok(Expr::String(ctx));
   }
-  // EndPackage[] pops the context stack and returns Null. WL semantics:
-  // the package context (and the extras passed to BeginPackage[]) are
-  // prepended to the underlying $ContextPath, so the package's exports
-  // remain reachable after EndPackage[].
+  // EndPackage[] restores the caller's path and moves the ended context
+  // to its front. Inner packages and local edits belong to the discarded
+  // frame. Pushing a new frame here would hide the caller on the next pop.
   // Without a prior BeginPackage[], wolframscript emits
   // `EndPackage::noctx` and still returns Null.
   if name == "EndPackage" && args.is_empty() {
@@ -3738,29 +3740,12 @@ fn evaluate_function_call_ast_inner(
       crate::emit_message("EndPackage::noctx: No previous context defined.");
       return Ok(null_expr());
     }
-    crate::pop_context();
-    if let Some(active) = crate::pop_context_path() {
-      // The package's own context is prepended to the path that was in force
-      // before it. A context named in `BeginPackage["P`", {…}]` joins the
-      // path too, but only if it is not already on it: one that is keeps
-      // whatever position it had. (Verified against wolframscript: reading
-      // `O9`` after `M1`` and `N9`` gives `{O9`, N9`, M1`, …}`, while a
-      // freshly needed context lands right behind the package.)
-      let base = crate::current_context_path();
-      let prepend: Vec<String> = active
-        .iter()
-        .take(active.len().saturating_sub(1))
-        .filter(|ctx| Some(*ctx) == active.first() || !base.contains(ctx))
-        .cloned()
-        .collect();
-      let mut merged: Vec<String> =
-        Vec::with_capacity(prepend.len() + base.len());
-      for entry in prepend.into_iter().chain(base) {
-        if !merged.contains(&entry) {
-          merged.push(entry);
-        }
-      }
-      crate::push_context_path(merged);
+    crate::pop_context_path();
+    if let Some(ended) = crate::pop_context() {
+      let mut path = crate::current_context_path();
+      path.retain(|context| context != &ended);
+      path.insert(0, ended);
+      crate::replace_current_context_path(path);
     }
     return Ok(null_expr());
   }
