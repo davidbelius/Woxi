@@ -4287,7 +4287,7 @@ fn evaluate_expr_to_expr_uncached(
                 // A front end recording the evaluation (a Woxi Studio button
                 // action) replays the pause on its own timer instead.
                 match crate::record_pause(s) {
-                  None => pause_seconds(s)?,
+                  None => session_tasks::pause(s)?,
                   Some(true) => {}
                   Some(false) => return Err(InterpreterError::Abort),
                 }
@@ -4296,6 +4296,7 @@ fn evaluate_expr_to_expr_uncached(
               // this thread, so it can only fire where evaluation stops to
               // wait. wolframscript behaves the same way.
               crate::functions::socket_ast::pump_socket_events();
+              session_tasks::pump()?;
               return Ok(null_expr());
             }
             _ => {
@@ -5124,9 +5125,9 @@ fn evaluate_expr_to_expr_uncached(
         // next `'goto_loop` pass, which is exactly the intent.
         #[allow(clippy::mut_range_bound)]
         for i in start_index..exprs.len() {
-          // Between statements is the other place a socket handler can run.
-          // Costs one relaxed atomic load while no socket is listening.
+          // Process ready callbacks between statements on the evaluator thread.
           crate::functions::socket_ast::pump_socket_events();
+          session_tasks::pump()?;
           match evaluate_expr_to_expr(&exprs[i]) {
             Ok(val) => {
               // A `Return[val]` produced by Block/Module/While/For

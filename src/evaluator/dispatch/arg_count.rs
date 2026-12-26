@@ -240,6 +240,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Ceiling" => Some((1, 2)),
     "CellularAutomaton" => Some((1, 4)),
     "SelectedNotebook" => Some((0, 0)),
+    "SessionSubmit" => Some((1, usize::MAX)),
+    "TaskRemove" | "TaskExecute" | "TaskSuspend" | "TaskResume" => Some((1, 1)),
     "SessionTime" => Some((0, 0)),
     "Share" => Some((0, 1)),
     "RepeatedTiming" => Some((1, 2)),

@@ -3112,6 +3112,7 @@ pub fn clear_state() {
   // Closes this thread's sockets and stops the threads behind them, so a
   // cleared session cannot inherit a server bound by an earlier one.
   functions::socket_ast::clear_sockets();
+  evaluator::session_tasks::clear();
   #[cfg(not(target_arch = "wasm32"))]
   evaluator::dispatch::io_functions::managed_process::clear();
   #[cfg(not(target_arch = "wasm32"))]

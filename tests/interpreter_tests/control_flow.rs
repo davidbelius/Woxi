@@ -2575,6 +2575,72 @@ mod interrupt {
   }
 }
 
+mod session_tasks {
+  use super::*;
+
+  #[test]
+  fn scheduled_task_is_inert_until_submitted() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "n=0; s=ScheduledTask[n++, {1}];
+        {Head[s], n, Attributes[ScheduledTask], Attributes[SessionSubmit]}"
+      )
+      .unwrap(),
+      "{ScheduledTask, 0, {HoldAll}, {HoldFirst, Protected, ReadProtected}}"
+    );
+  }
+
+  #[test]
+  fn one_shot_with_a_quantity_and_a_callback_that_reschedules_itself() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"n=0;
+       check[] := (n++; If[n<3, SessionSubmit[ScheduledTask[check[], {Quantity[5, "Milliseconds"]}]]]);
+       t = SessionSubmit[ScheduledTask[check[], {Quantity[1/100, "Seconds"]}]];
+       Pause[.15]; {n, Head[t], t["TaskStatus"], Tasks[]}"#).unwrap(),
+      "{3, TaskObject, Removed, {}}"
+    );
+  }
+
+  #[test]
+  fn finite_schedule_can_be_retained_after_completion() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"n = 0; t = SessionSubmit[ScheduledTask[n++, {.01, 2}], AutoRemove -> False];
+        Pause[.12]; {n,t["TaskStatus"],t["TaskType"],t["TaskEnvironment"],
+          StringQ[t["TaskUUID"]], Tasks[] === {t}, TaskRemove[t] === t, Tasks[]}"#).unwrap(),
+      "{2, Finished, Scheduled, Session, True, True, True, {}}"
+    );
+  }
+
+  #[test]
+  fn task_controls_change_the_timer_without_evaluating_its_body_early() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"x=0; r=SessionSubmit[ScheduledTask[x++, 3600]];
+       {x, TaskSuspend[r]===r,r["TaskStatus"],TaskResume[r]===r,r["TaskStatus"],
+        TaskExecute[r]===r,x,TaskRemove[r]===r,r["TaskStatus"]}"#
+      )
+      .unwrap(),
+      "{0, True, Suspended, True, Running, True, 1, True, Removed}"
+    );
+  }
+
+  #[test]
+  fn removing_or_clearing_tasks_cancels_their_callbacks() {
+    clear_state();
+    assert_eq!(
+      interpret("x=0; t=SessionSubmit[ScheduledTask[x++, {.2}]]; TaskRemove[t];
+                 SessionSubmit[ScheduledTask[x++, {10}]]; Pause[.22]; {x,Length[Tasks[]]}").unwrap(),
+      "{0, 1}"
+    );
+    clear_state();
+    assert_eq!(interpret("Tasks[]").unwrap(), "{}");
+  }
+}
+
 mod pause {
   use super::*;
 

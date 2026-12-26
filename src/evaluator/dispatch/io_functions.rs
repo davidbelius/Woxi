@@ -1791,6 +1791,10 @@ pub fn dispatch_io_functions(
     }
   }
   match name {
+    "SessionSubmit" | "Tasks" | "TaskRemove" | "TaskExecute"
+    | "TaskSuspend" | "TaskResume" | "ScheduledTask" | "TaskObject" => {
+      return Some(crate::evaluator::session_tasks::dispatch(name, args));
+    }
     // Message[sym::tag, args...] — emit a message and return Null. Only matches
     // when the first argument is a MessageName; other shapes fall through to
     // stay unevaluated.
