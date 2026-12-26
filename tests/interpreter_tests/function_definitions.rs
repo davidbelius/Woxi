@@ -8195,3 +8195,70 @@ mod rules_are_ordered_by_inclusion {
     }
   }
 }
+
+// WLJS derives several notebook types from one parent. Replacing a child's
+// predicate must not erase the parent's equally named, equally valued rule.
+mod upvalue_removal {
+  use super::*;
+
+  #[test]
+  fn reinstalling_one_types_rules_leaves_its_parent_callable() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "isKind[___] := False; base /: isKind[base] = True;
+         child /: isKind[child] = True;
+         Language`ExtendedFullDefinition[child] =
+           Language`ExtendedFullDefinition[base] /. base -> child;
+         UpValues[child] = UpValues[child];
+         {isKind[base], isKind[child], Length[UpValues[base]]}"
+      )
+      .unwrap(),
+      "{True, True, 1}"
+    );
+  }
+
+  #[test]
+  fn clearing_or_localizing_a_tag_keeps_sibling_rules() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "isKind[___] := False; base /: isKind[base] = True;
+         child /: isKind[child] = True;
+         inside = Block[{child}, {isKind[base], isKind[child]}];
+         after = {isKind[base], isKind[child]};
+         Clear[child]; {inside, after, isKind[base], isKind[child]}"
+      )
+      .unwrap(),
+      "{{True, False}, {True, True}, True, False}"
+    );
+  }
+
+  #[test]
+  fn literal_tag_unset_is_specific_to_its_pattern() {
+    clear_state();
+    interpret(
+      "isKind[___] := False; base /: isKind[base] = True;
+       child /: isKind[child] = True;",
+    )
+    .unwrap();
+    interpret("child /: isKind[child] =.").unwrap();
+    assert_eq!(
+      interpret("{isKind[base], isKind[child]}").unwrap(),
+      "{True, False}"
+    );
+  }
+
+  #[test]
+  fn blank_heads_distinguish_upvalues_with_identical_parameters() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f[z_] := 0; a /: f[x_a] := 1; b /: f[x_b] := 1;
+         UpValues[b] = {}; {f[a[2]], f[b[2]]}"
+      )
+      .unwrap(),
+      "{1, 0}"
+    );
+  }
+}

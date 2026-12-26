@@ -1195,6 +1195,25 @@ mod saved_files {
   }
 
   #[test]
+  fn dump_save_preserves_the_identity_of_each_upvalue() {
+    let file = directory("upvalues").join("tags.mx");
+    clear_state();
+    run(&format!(
+      "a /: predicate[a] = True; b /: predicate[b] = True;
+       DumpSave[{:?}, {{a, b}}]",
+      file.display()
+    ));
+    clear_state();
+    assert_eq!(
+      run(&format!(
+        "Get[{:?}]; UpValues[b] = {{}}; {{predicate[a], predicate[b]}}",
+        file.display()
+      )),
+      "{True, predicate[b]}"
+    );
+  }
+
+  #[test]
   fn dump_save_of_a_context() {
     let file = directory("context").join("pkg.mx");
     clear_state();

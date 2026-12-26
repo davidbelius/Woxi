@@ -19,19 +19,9 @@ use super::assignment::{
 };
 use super::stored_rule::{StoredRule as FuncDef, insert_down_value};
 
-/// One `UPVALUES` entry: `(outer_func, params, conditions, defaults, heads,
-/// body, original_lhs, original_body, delayed)`.
-pub(crate) type UpValue = (
-  String,
-  Vec<String>,
-  Vec<Option<Expr>>,
-  Vec<Option<Expr>>,
-  Vec<Option<String>>,
-  Expr,
-  Expr,
-  Expr,
-  bool,
-);
+/// (outer head, shared dispatch rule, original LHS, original RHS, delayed).
+/// Keep the compiled pattern, including all its guards and blank types.
+pub(crate) type UpValue = (String, FuncDef, Expr, Expr, bool);
 
 /// Heads that hold other symbols' values: `f::msg` is a `MessageName`
 /// DownValue and `Default[f, …]` a `Default` one, but both belong to `f`.
@@ -121,19 +111,10 @@ pub(crate) fn symbol_values(sym: &str) -> SymbolValues {
   }
   let up: Option<Vec<UpValue>> = entry(&crate::UPVALUES, sym);
   let mut up_mirrors = Vec::new();
-  for (outer_func, params, _, _, _, body, ..) in up.iter().flatten() {
-    let body_str = expr_to_string(body);
+  for (outer_func, rule, ..) in up.iter().flatten() {
     let rules: Vec<FuncDef> = crate::FUNC_DEFS.with(|m| {
       m.borrow().get(outer_func).map_or_default(|rules| {
-        rules
-          .iter()
-          .filter(|d| {
-            d.written().is_none()
-              && &d.0 == params
-              && expr_to_string(&d.5) == body_str
-          })
-          .cloned()
-          .collect()
+        rules.iter().filter(|d| d.mirrors(rule)).cloned().collect()
       })
     });
     up_mirrors.push((outer_func.clone(), rules));
@@ -246,7 +227,7 @@ pub(crate) fn install_symbol_values(mut saved: SymbolValues) {
   }
   if let Some(mut rules) = saved.up.take() {
     let mut kept = now.up.unwrap_or_default();
-    kept.retain(|old| !rules.iter().any(|new| same(&old.6, &new.6)));
+    kept.retain(|old| !rules.iter().any(|new| same(&old.2, &new.2)));
     rules.append(&mut kept);
     restore_map_entry(&crate::UPVALUES, &sym, Some(rules));
   }
@@ -309,15 +290,13 @@ pub(crate) fn take_values(sym: &str) -> SymbolValues {
   // outer head's DownValues so dispatch finds it. Take both halves.
   saved.up = take_entry(&crate::UPVALUES, sym);
   if let Some(up_defs) = &saved.up {
-    for (outer_func, params, _, _, _, body, ..) in up_defs {
-      let body_str = expr_to_string(body);
+    for (outer_func, rule, ..) in up_defs {
       let pulled = crate::FUNC_DEFS.with(|m| {
         let mut map = m.borrow_mut();
         let Some(entries) = map.get_mut(outer_func) else {
           return Vec::new();
         };
-        let matches =
-          |d: &FuncDef| &d.0 == params && expr_to_string(&d.5) == body_str;
+        let matches = |d: &FuncDef| d.mirrors(rule);
         if !entries.iter().any(matches) {
           return Vec::new();
         }
