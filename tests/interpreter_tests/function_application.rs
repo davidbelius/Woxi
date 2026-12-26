@@ -358,6 +358,31 @@ mod function_head {
   }
 
   #[test]
+  fn apply_unevaluated_preserves_parts_for_the_replacement_head() {
+    assert_eq!(
+      interpret("HoldComplete @@ Unevaluated[{1+2, a}]").unwrap(),
+      "HoldComplete[1 + 2, a]"
+    );
+    assert_eq!(
+      interpret("Apply[q, Unevaluated[Plus[2,4]]]").unwrap(),
+      "q[2, 4]"
+    );
+  }
+
+  #[test]
+  fn apply_unevaluated_passes_separate_children_and_options() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"f[x__, OptionsPattern[{"Title" -> 0}]] := {{x},OptionValue["Title"]};
+         f @@ Unevaluated[{a,b,"Title" -> 1}]"#
+      )
+      .unwrap(),
+      "{{a, b}, 1}"
+    );
+  }
+
+  #[test]
   fn apply_descends_into_binary_op_at_infinity() {
     // Apply[List, expr, {0, Infinity}] must descend into binary ops like
     // Power that the parser leaves as Expr::BinaryOp. Matches wolframscript.
