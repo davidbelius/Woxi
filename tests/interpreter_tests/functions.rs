@@ -4751,6 +4751,30 @@ mod byte_array {
   }
 
   #[test]
+  fn take_and_drop_preserve_the_byte_array_head() {
+    assert_eq!(
+      interpret("a=ByteArray[{1,2,3,4}]; Head /@ {Take[a,2],Drop[a,4],Drop[ByteArray[{}],0]}").unwrap(),
+      "{ByteArray, ByteArray, ByteArray}"
+    );
+    assert_eq!(
+      interpret("a=ByteArray[{1,2,3,4}]; Normal /@ {Drop[a,4],Drop[a,2],Drop[a,-2],Take[a,-2],Take[a,0],Drop[a,All],Take[a,All]}").unwrap(),
+      "{{}, {3, 4}, {1, 2}, {3, 4}, {}, {}, {1, 2, 3, 4}}"
+    );
+  }
+
+  #[test]
+  fn take_and_drop_select_byte_positions() {
+    assert_eq!(
+      interpret("a=ByteArray[{1,2,3,4}]; Normal /@ {Drop[a,{2,3}],Drop[a,{1,-1,2}],Take[a,{2,4,2}]}").unwrap(),
+      "{{1, 4}, {2, 4}, {2, 4}}"
+    );
+    assert_eq!(
+      interpret("Quiet[Drop[ByteArray[{1,2,3,4}],5]]").unwrap(),
+      "Drop[ByteArray[<4>], 5]"
+    );
+  }
+
+  #[test]
   fn normal_base64() {
     assert_eq!(
       interpret("Normal[ByteArray[\"SGVsbG8=\"]]").unwrap(),
