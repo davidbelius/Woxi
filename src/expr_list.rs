@@ -162,6 +162,10 @@ impl Clone for SharedList {
 #[derive(Debug)]
 enum Inner {
   Vec(Vec<Expr>),
+  /// Arguments captured together by a sequence pattern. They compare
+  /// like any other vector, but the pattern substitution step must
+  /// distinguish this span from one literal Sequence expression.
+  Captured(Vec<Expr>),
   /// Copy-on-write vector: O(1) clone, mutation copies only while another
   /// clone is still alive. Chosen explicitly via `share` for long-lived large
   /// data (a symbol's OwnValue) that is read far more often than written.
@@ -193,9 +197,19 @@ impl Default for ExprList {
 }
 
 impl ExprList {
+  pub(crate) fn captured(items: Vec<Expr>) -> Self {
+    Self {
+      inner: Inner::Captured(items),
+    }
+  }
+
+  pub(crate) fn is_capture(&self) -> bool {
+    matches!(self.inner, Inner::Captured(_))
+  }
+
   fn repr(&self) -> Repr<'_> {
     match &self.inner {
-      Inner::Vec(v) => Repr::Vec(v),
+      Inner::Vec(v) | Inner::Captured(v) => Repr::Vec(v),
       Inner::Shared(s) => Repr::Vec(&s.items),
       Inner::Tree(t) => Repr::Tree(t),
     }
@@ -205,7 +219,7 @@ impl ExprList {
   /// another clone still refers to it) and its cached flag is dropped.
   fn repr_mut(&mut self) -> ReprMut<'_> {
     match &mut self.inner {
-      Inner::Vec(v) => ReprMut::Vec(v),
+      Inner::Vec(v) | Inner::Captured(v) => ReprMut::Vec(v),
       Inner::Shared(s) => {
         let s = Arc::make_mut(s);
         s.flag = OnceLock::new();
@@ -268,7 +282,7 @@ impl ExprList {
         Some(slice) => slice.iter().all(pred),
         None => t.data.iter().all(pred),
       }),
-      Inner::Vec(v) => v.iter().all(pred),
+      Inner::Vec(v) | Inner::Captured(v) => v.iter().all(pred),
     }
   }
 
@@ -319,7 +333,7 @@ impl ExprList {
     match &self.inner {
       Inner::Shared(s) => s.evaluated_at.load(),
       Inner::Tree(t) => t.evaluated_at.load(),
-      Inner::Vec(_) => EvaluatedMark {
+      Inner::Vec(_) | Inner::Captured(_) => EvaluatedMark {
         epoch: 0,
         protected_epoch: 0,
         own_value_seq: 0,
@@ -336,7 +350,7 @@ impl ExprList {
     match &self.inner {
       Inner::Shared(s) => s.evaluated_at.store(epoch, head),
       Inner::Tree(t) => t.evaluated_at.store(epoch, head),
-      Inner::Vec(_) => {}
+      Inner::Vec(_) | Inner::Captured(_) => {}
     }
   }
 
@@ -359,13 +373,13 @@ impl ExprList {
           None => compute(&mut t.data.iter()),
         })
         .clone(),
-      Inner::Vec(v) => compute(&mut v.iter()),
+      Inner::Vec(v) | Inner::Captured(v) => compute(&mut v.iter()),
     }
   }
 
   /// Whether `cached_mentions` answers from a memo.
   pub fn memoizes(&self) -> bool {
-    !matches!(self.inner, Inner::Vec(_))
+    !matches!(self.inner, Inner::Vec(_) | Inner::Captured(_))
   }
 
   /// Whether `self` and `other` are clones of one shared list.
@@ -385,7 +399,7 @@ impl ExprList {
       // A tree's chunks may be shared with other trees; consuming it would
       // copy them, so it is left to drop itself.
       Inner::Tree(_) => None,
-      Inner::Vec(v) => Some(v),
+      Inner::Vec(v) | Inner::Captured(v) => Some(v),
     }
   }
 
@@ -780,7 +794,7 @@ impl ExprList {
 
   pub fn into_inner(self) -> Vec<Expr> {
     match self.inner {
-      Inner::Vec(v) => v,
+      Inner::Vec(v) | Inner::Captured(v) => v,
       Inner::Shared(s) => Arc::unwrap_or_clone(s).items,
       Inner::Tree(t) => t.data.into_iter().collect(),
     }
@@ -847,6 +861,7 @@ impl<'a> DoubleEndedIterator for ExprListIter<'a> {
 impl Clone for ExprList {
   fn clone(&self) -> Self {
     match &self.inner {
+      Inner::Captured(v) => Self::captured(v.clone()),
       Inner::Vec(v) => Self {
         inner: Inner::Vec(v.clone()),
       },

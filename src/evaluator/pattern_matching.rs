@@ -1900,7 +1900,7 @@ fn try_align_groups(
       }
       // A sequence binds to Sequence[…] even when it matched a single
       // element, so that splicing it back keeps the flattening semantics.
-      let value = call("Sequence", elements);
+      let value = captured_sequence(elements);
       if !seq_info.name.is_empty()
         && !merge_bindings(&mut bindings, vec![(seq_info.name, value)])
       {
@@ -4738,6 +4738,16 @@ fn index_permutations(n: usize) -> Vec<Vec<usize>> {
   }
 }
 
+/// A sequence blank captures a span of arguments. A single blank can also
+/// match a literal Sequence, which must remain one expression when inserted
+/// inside a held template.
+pub(crate) fn captured_sequence(items: Vec<Expr>) -> Expr {
+  Expr::FunctionCall {
+    name: "Sequence".to_string(),
+    args: crate::ExprList::captured(items),
+  }
+}
+
 /// Head, `PatternTest` and `Repeated`-element checks for one candidate split of
 /// a sequence pattern, plus the binding for the pattern's own name. `None` when
 /// this window of arguments cannot be what the pattern matches.
@@ -4766,9 +4776,8 @@ fn match_sequence_window(
   }
   if !seq.name.is_empty() {
     let bound = match window.len() {
-      0 => call0("Sequence"),
       1 => window[0].clone(),
-      _ => unevaluated("Sequence", window),
+      _ => captured_sequence(window.to_vec()),
     };
     bindings.insert(0, (seq.name.clone(), bound));
   }
@@ -5012,13 +5021,7 @@ fn match_args_with_prior(
       vec![("__OptionsPattern__".to_string(), Expr::List(merged.into()))];
     // `o : OptionsPattern[]` also names the options it consumed.
     if let Some((name, _)) = named_options {
-      bindings.push((
-        name.to_string(),
-        Expr::FunctionCall {
-          name: "Sequence".to_string(),
-          args: explicit_rules.into(),
-        },
-      ));
+      bindings.push((name.to_string(), captured_sequence(explicit_rules)));
     }
     return Some(bindings);
   }
@@ -5163,7 +5166,7 @@ fn match_args_with_prior(
     }
     let bound = match k {
       1 => expr_args[0].clone(),
-      _ => unevaluated("Sequence", &expr_args[..k]),
+      _ => captured_sequence(expr_args[..k].to_vec()),
     };
     if !merge_bindings(&mut bindings, vec![(bind_name.clone(), bound)]) {
       return None;

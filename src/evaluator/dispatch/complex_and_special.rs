@@ -2783,7 +2783,9 @@ fn enumerate_list_sequence_matches(
           let value = if len == 1 {
             slice[0].clone()
           } else {
-            unevaluated("Sequence", slice)
+            crate::evaluator::pattern_matching::captured_sequence(
+              slice.to_vec(),
+            )
           };
           vec![(slot.name.to_string(), value)]
         } else {

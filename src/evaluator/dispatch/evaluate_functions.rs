@@ -17300,7 +17300,11 @@ fn apply_user_overloads(
                 if param_args.len() == 1 {
                   eff.push(param_args[0].clone());
                 } else {
-                  eff.push(call("Sequence", param_args.clone()));
+                  eff.push(
+                    crate::evaluator::pattern_matching::captured_sequence(
+                      param_args.clone(),
+                    ),
+                  );
                 }
               } else if param_args.is_empty() {
                 // Must be a default param

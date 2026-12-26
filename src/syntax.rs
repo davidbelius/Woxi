@@ -19932,15 +19932,10 @@ pub fn substitute_pattern_bindings(
   substitute_variables_impl(expr, bindings, true)
 }
 
-/// Substitute into each part of a list or a call, splicing a part that was a
-/// pattern variable bound to a `Sequence[…]`.
-///
-/// `f[a, b, c]` matched against `f[v__]` binds `v` to `Sequence[a, b, c]`, and
-/// `{v}` in the replacement is `{a, b, c}` — the substitution splices, so it
-/// reads that way even where a `Hold` attribute keeps the list from
-/// evaluating. WLX's `vars /. _@{v__} :> Module[{v}, …]` builds a component's
-/// local variable list exactly like this. A `Sequence[…]` written out in the
-/// replacement itself is left alone; only a bound variable's value splices.
+/// Splice captured argument spans (e.g. x__ in f[x__] :> HoldComplete[x])
+/// while building the template. A single argument that happens to have
+/// head Sequence is an ordinary expression. Only evaluation of the
+/// containing head can later splice it, respecting SequenceHold.
 fn substitute_parts(
   items: &[Expr],
   bindings: &[(&str, &Expr)],
@@ -19950,9 +19945,10 @@ fn substitute_parts(
   for item in items {
     let substituted = substitute_variables_impl(item, bindings, template);
     match (item, &substituted) {
-      (Expr::Identifier(_), Expr::FunctionCall { name, args })
-        if name == "Sequence" =>
-      {
+      (
+        Expr::Identifier(_) | Expr::Constant(_),
+        Expr::FunctionCall { name, args },
+      ) if name == "Sequence" && args.is_capture() => {
         out.extend(args.iter().cloned());
       }
       // The synthetic `Sequence @@ Drop[_lp, n]` accessor of a trailing
