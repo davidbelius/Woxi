@@ -7190,16 +7190,18 @@ pub fn dispatch_list_operations(
         },
       ));
     }
-    "Apply" if args.len() == 2 => {
-      return Some(list_helpers_ast::apply_ast(&args[0], &args[1]));
-    }
-    "Apply" if args.len() == 3 => {
-      return Some(list_helpers_ast::apply_at_level_ast(
-        &args[0], &args[1], &args[2],
-      ));
-    }
-    // Apply[f, expr, levelspec, Heads -> True|False]
-    "Apply" if args.len() == 4 => {
+    "Apply" if (2..=4).contains(&args.len()) => {
+      // Unevaluated protects an argument until Apply consumes it. Replace
+      // the inner head, letting the new head decide which parts to evaluate.
+      let func = crate::evaluator::strip_unevaluated_ref(&args[0]);
+      let expr = crate::evaluator::strip_unevaluated_ref(&args[1]);
+      if args.len() == 2 {
+        return Some(list_helpers_ast::apply_ast(func, expr));
+      }
+      let levels = crate::evaluator::strip_unevaluated_ref(&args[2]);
+      if args.len() == 3 {
+        return Some(list_helpers_ast::apply_at_level_ast(func, expr, levels));
+      }
       let heads = match &args[3] {
         Expr::Rule {
           pattern,
@@ -7214,9 +7216,9 @@ pub fn dispatch_list_operations(
         _ => None,
       };
       return Some(match heads {
-        Some(h) => list_helpers_ast::apply_at_level_heads_ast(
-          &args[0], &args[1], &args[2], h,
-        ),
+        Some(h) => {
+          list_helpers_ast::apply_at_level_heads_ast(func, expr, levels, h)
+        }
         None => Ok(unevaluated(name, args)),
       });
     }
