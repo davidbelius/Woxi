@@ -2936,6 +2936,14 @@ pub fn dispatch_io_functions(
           &args[0], '\t', false, false,
         ))));
       }
+      if format_str == "ExpressionJSON" {
+        return Some(Ok(
+          match crate::functions::expression_json::encode(&args[0], compact) {
+            Some(text) => byte_string(&text),
+            None => unevaluated("ExportString", args),
+          },
+        ));
+      }
       if format_str == "JSON" || format_str == "RawJSON" {
         // A value JSON cannot represent fails the export outright (the
         // offending part has already been reported); the call does not come
@@ -5424,6 +5432,7 @@ fn export_string_bytes(text: &str, format: &str) -> Vec<u8> {
       | "TSV"
       | "JSON"
       | "RawJSON"
+      | "ExpressionJSON"
       | "Text"
       | "Table"
       | "List"

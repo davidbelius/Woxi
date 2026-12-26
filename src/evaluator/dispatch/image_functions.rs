@@ -2648,6 +2648,7 @@ pub fn dispatch_image_functions(
           | "Table"
           | "JSON"
           | "RawJSON"
+          | "ExpressionJSON"
       ) {
         let codes: Vec<u32> = content.chars().map(|c| c as u32).collect();
         crate::functions::string_ast::ByteCharset::Utf8
@@ -2780,6 +2781,14 @@ pub fn dispatch_image_functions(
       // List, a JSON object becomes a list of `key -> value` rules (string
       // keys, insertion order preserved), and scalars/true/false/null map to
       // the corresponding atoms. Invalid JSON yields $Failed.
+      if format == "ExpressionJSON" {
+        if let Some(element) = requested_element.as_deref()
+          && element != "Expression"
+        {
+          return unknown_element(element, format);
+        }
+        return Some(crate::functions::expression_json::decode(&content));
+      }
       if format == "JSON" || format == "RawJSON" {
         if content.trim().is_empty() {
           crate::emit_message("Import::jsonnullinput: Data in input is null.");
