@@ -498,6 +498,52 @@ mod pattern_matching {
     }
 
     #[test]
+    fn anonymous_blank_specificity() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          r#"f[_] := 1; f[x_String] := 2;
+             g[_] := 1; g[_String] := 2;
+             h[__] := 1; h[_] := 2;
+             p[Blank[]] := 1; p[Blank[Integer]] := 2;
+             {f["s"], f[42], g["s"], g[42], h[3], h[3,4], p[1], p[s]}"#
+        )
+        .unwrap(),
+        "{2, 1, 2, 1, 2, 1, 2, 1}"
+      );
+    }
+
+    #[test]
+    fn anonymous_blank_specificity_with_predicate() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          r#"router[any_, _, _] := 1;
+             router[any_?StringQ, events_String, logs_String] := 2;
+             rev[x_?StringQ, y_String, z_String] := 2;
+             rev[x_, _, _] := 1;
+             {router["a", "b", "c"], router[0, "b", "c"], router["a", 1, 2],
+              rev["a", "b", "c"], rev["a", 1, 2]}"#
+        )
+        .unwrap(),
+        "{2, 1, 1, 2, 1}"
+      );
+    }
+
+    #[test]
+    fn anonymous_blank_specificity_redefinition() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "f[_] := 1; f[x_] := 2; g[x_Integer] := 1; g[_Integer] := 2;
+           {f[0], Length[DownValues[f]], g[0], Length[DownValues[g]]}"
+        )
+        .unwrap(),
+        "{2, 1, 2, 1}"
+      );
+    }
+
+    #[test]
     fn blank_vs_blank_sequence_specificity() {
       // Blank (u_) should take priority over BlankSequence (u__) for single args
       // Regression test for https://github.com/ad-si/Woxi/issues/95
