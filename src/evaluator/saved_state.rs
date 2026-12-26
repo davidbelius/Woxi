@@ -27,7 +27,7 @@ const MAGIC: &[u8] = b"(*This is a Woxi binary dump file. \
 It can be loaded with Get.*)\n";
 
 /// Raise whenever the encoding or one of the encoded types changes.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// The bytes written so far. Every name is written once, and referred to by
 /// its number afterwards.
@@ -500,17 +500,12 @@ impl Saved for StoredValue {
         out.bytes.push(1);
         text.write(out);
       }
-      Self::Association(entries) => {
-        out.bytes.push(2);
-        entries.write(out);
-      }
     }
   }
   fn read(from: &mut Reader) -> Option<Self> {
     Some(match from.byte()? {
       0 => Self::ExprVal(Saved::read(from)?),
       1 => Self::Raw(Saved::read(from)?),
-      2 => Self::Association(Saved::read(from)?),
       _ => return None,
     })
   }

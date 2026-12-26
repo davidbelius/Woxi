@@ -718,13 +718,6 @@ fn stored_values_equal(
     (None, None) => true,
     (Some(S::ExprVal(x)), Some(S::ExprVal(y))) => expr_equal(x, y),
     (Some(S::Raw(x)), Some(S::Raw(y))) => x == y,
-    (Some(S::Association(x)), Some(S::Association(y))) => {
-      x.len() == y.len()
-        && x
-          .iter()
-          .zip(y)
-          .all(|((kx, vx), (ky, vy))| kx == ky && expr_equal(vx, vy))
-    }
     _ => false,
   }
 }
