@@ -3578,16 +3578,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         } else {
           s.clone()
         };
-        let path = std::path::PathBuf::from(&expanded);
-        let abs = if path.is_relative() {
-          if let Ok(cwd) = std::env::current_dir() {
-            cwd.join(&path)
-          } else {
-            path
-          }
-        } else {
-          path
-        };
+        let abs = crate::vfs::resolve(expanded);
         // Normalize path components (resolve . and ..)
         let mut components = Vec::new();
         for component in abs.components() {

@@ -130,6 +130,7 @@ fn notebook_worker_preserves_state_and_frames_responses() {
     let child_sees_test = r#"StringTrim[RunProcess[{First[$CommandLine], "eval", "FileExistsQ[\"cli_tests.rs\"]"}, "StandardOutput"]]"#;
     for (code, expected) in [
       (r#"FileExistsQ["cli_tests.rs"]"#, "True"),
+      (r#"ExpandFileName["."] === Directory[]"#, "True"),
       (child_sees_test, "True"),
       ("SetDirectory[NotebookDirectory[]]; 1", "1"),
       ("Directory[] === NotebookDirectory[]", "True"),
