@@ -20991,12 +20991,12 @@ fn limit_through_steps(
     if !is_finite_limit_value(&limit) {
       return Ok(None);
     }
-    match &result {
-      Some(other) if expr_to_string(other) != expr_to_string(&limit) => {
-        return Ok(Some(id_expr("Indeterminate")));
+    result = Some(match result {
+      Some(other) => {
+        super::limit_growth::combine_one_sided_limits(other, &limit)
       }
-      _ => result = Some(limit),
-    }
+      None => limit,
+    });
   }
   Ok(result)
 }
@@ -21913,11 +21913,9 @@ fn limit_strategies(
           && !unresolved(&left)
           && !expr_contains_imaginary_unit(&right)
         {
-          return Ok(if expr_to_string(&right) == expr_to_string(&left) {
-            right
-          } else {
-            id_expr("Indeterminate")
-          });
+          return Ok(super::limit_growth::combine_one_sided_limits(
+            right, &left,
+          ));
         }
       }
       if let Some(result) =
@@ -22156,10 +22154,11 @@ fn limit_through_vanishing_radicands(
     }
     values.push(value);
   }
-  if let [above, below] = values.as_slice()
-    && expr_to_string(above) != expr_to_string(below)
-  {
-    return Ok(Some(id_expr("Indeterminate")));
+  if let [above, below] = values.as_slice() {
+    return Ok(Some(super::limit_growth::combine_one_sided_limits(
+      above.clone(),
+      below,
+    )));
   }
   Ok(values.into_iter().next())
 }
