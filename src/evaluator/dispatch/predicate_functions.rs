@@ -776,6 +776,11 @@ pub fn dispatch_predicate_functions(
     "ListQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::list_q_ast(args));
     }
+    "ByteArrayQ" if args.len() == 1 => {
+      return Some(Ok(bool_expr(
+        crate::functions::string_ast::byte_array_bytes(&args[0]).is_some(),
+      )));
+    }
     "StringQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::string_q_ast(args));
     }

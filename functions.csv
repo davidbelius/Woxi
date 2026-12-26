@@ -4764,7 +4764,7 @@ AudioQ,"Whether an expression is an audio object — a Sound is not one",✅,pur
 AudioReplace,"",🚫,,11.1,4947
 AugmentedPolyhedron,"",,,12.0,4947
 BabyMonsterGroupB,"",,,8.0,4947
-ByteArrayQ,"",,,10.1,4947
+ByteArrayQ,"Test whether an expression is a byte array",✅,pure,10.1,4947
 CepstrumArray,"",🚫,,11.1,4947
 ChannelListeners,"",🚫,,11.0,4947
 CircularQuaternionMatrixDistribution,"",,,10.3,4947

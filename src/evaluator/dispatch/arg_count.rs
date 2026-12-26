@@ -160,6 +160,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ArrayRules" => Some((1, 2)),
     "AssociationMap" => Some((1, 2)),
     "AssociationQ" => Some((1, 1)),
+    "ByteArrayQ" => Some((1, 1)),
     "AssociationThread" => Some((1, 2)),
     "Assuming" => Some((2, 2)),
     "AsymptoticEqual" => Some((3, 4)),

@@ -4730,6 +4730,19 @@ mod byte_array {
   use super::*;
 
   #[test]
+  fn byte_array_q_distinguishes_arrays_from_lists_and_strings() {
+    assert_eq!(
+      interpret(
+        r#"{ByteArrayQ[ByteArray[{}]], ByteArrayQ[ByteArray[{0, 255}]],
+          ByteArrayQ[ByteArray["AQI="]], ByteArrayQ[{0,255}],
+          ByteArrayQ["AQI="], ByteArrayQ[Null]}"#
+      )
+      .unwrap(),
+      "{True, True, True, False, False, False}"
+    );
+  }
+
+  #[test]
   fn from_list() {
     assert_eq!(interpret("ByteArray[{1, 2, 3}]").unwrap(), "ByteArray[<3>]");
   }
