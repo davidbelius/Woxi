@@ -3090,17 +3090,6 @@ fn format_user_information(
     let val_str = match stored {
       crate::StoredValue::ExprVal(e) => expr_to_string(&e),
       crate::StoredValue::Raw(val) => val,
-      crate::StoredValue::Association(items) => {
-        let items_expr: Vec<(Expr, Expr)> = items
-          .iter()
-          .map(|(k, v)| {
-            let key_expr = crate::syntax::string_to_expr(k)
-              .unwrap_or(Expr::Identifier(k.clone()));
-            (key_expr, v.clone())
-          })
-          .collect();
-        expr_to_string(&Expr::Association(items_expr))
-      }
     };
     format!(
       "Information`InformationValueForm[OwnValues, {sym}, {{{sym} -> {val_str}}}]"

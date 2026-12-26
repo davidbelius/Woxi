@@ -268,8 +268,7 @@ fn lookup_chain_from(mut current: Expr, keys: &[Expr]) -> Expr {
         args: vec![k.clone()],
       });
     };
-    let key_str = expr_to_string(key);
-    match items.iter().find(|(k, _)| expr_to_string(k) == key_str) {
+    match items.iter().find(|(k, _)| expr_equal(k, key)) {
       Some((k, value)) => {
         current =
           crate::functions::association_ast::assoc_entry_value(k, value);
@@ -308,47 +307,20 @@ pub fn association_nested_access(
   var_name: &str,
   keys: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  let key_strs: Vec<String> = keys.iter().map(expr_to_string).collect();
   let step = ENV.with(|e| {
     let env = e.borrow();
-    let Some(stored) = env.get(var_name) else {
+    let Some(StoredValue::ExprVal(value @ Expr::Association(_))) =
+      env.get(var_name)
+    else {
       return ChainStep::NotAnAssociation;
     };
-    // The first key is resolved against whichever of the two shapes the
-    // store holds; from there on it is an ordinary expression walk. Keys of
-    // the string-keyed shape are in input form (strings keep their quotes),
-    // so they are parsed back rather than wrapped in an Identifier.
-    let mut current: &Expr = match stored {
-      StoredValue::Association(pairs) => {
-        let Some(first) = key_strs.first() else {
-          return ChainStep::NotAnAssociation;
-        };
-        match pairs.iter().find(|(k, _)| k == first) {
-          Some((k, value)) => {
-            let key = string_to_expr(k).unwrap_or(Expr::Identifier(k.clone()));
-            if is_delayed_entry(&key, value) {
-              return ChainStep::Delayed {
-                key,
-                value: value.clone(),
-                next: 1,
-              };
-            }
-            value
-          }
-          None => return ChainStep::Missing(0),
-        }
-      }
-      StoredValue::ExprVal(value @ Expr::Association(_)) => value,
-      _ => return ChainStep::NotAnAssociation,
-    };
-    // `StoredValue::Association` already consumed the first key.
-    let start = usize::from(matches!(stored, StoredValue::Association(_)));
-    let mut next = start;
-    for (i, key_str) in key_strs.iter().enumerate().skip(start) {
+    let mut current = value;
+    let mut next = 0;
+    for (i, key) in keys.iter().enumerate() {
       let Expr::Association(items) = current else {
         break;
       };
-      match items.iter().find(|(k, _)| expr_to_string(k) == *key_str) {
+      match items.iter().find(|(k, _)| expr_equal(k, key)) {
         Some((k, value)) => {
           if is_delayed_entry(k, value) {
             return ChainStep::Delayed {

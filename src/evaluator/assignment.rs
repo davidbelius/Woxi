@@ -2846,13 +2846,7 @@ fn seed_system_variable(name: &str) {
     return;
   };
   let stored = match &value {
-    Expr::Association(items) => StoredValue::Association(
-      items
-        .iter()
-        .map(|(k, v)| (expr_to_string(k), v.clone()))
-        .collect(),
-    ),
-    Expr::List(_) => StoredValue::ExprVal(value.clone()),
+    Expr::Association(_) | Expr::List(_) => StoredValue::ExprVal(value),
     _ => return,
   };
   crate::ENV.with(|e| e.borrow_mut().insert(name.to_string(), stored));
@@ -3937,61 +3931,6 @@ fn assign_part(
     }
   }
 
-  // Part assignment into a variable bound to an Association (stored in the
-  // string-keyed `StoredValue::Association` form). Convert it to an
-  // `Expr::Association`, apply the assignment via `set_part_deep` — which
-  // handles integer positions, keys, and deeply-nested targets uniformly —
-  // then store the result back. This covers `myHash[["key"]] = v`,
-  // `myHash[[1]] = v` (n-th value by position), and deep paths such as
-  // `a[["x", "n"]] = v`.
-  let is_assoc = crate::ENV.with(|e| {
-    let env = e.borrow();
-    matches!(env.get(&var_name), Some(StoredValue::Association(_)))
-  });
-  if is_assoc {
-    let mut assoc_expr = crate::ENV.with(|e| {
-      let env = e.borrow();
-      match env.get(&var_name) {
-        Some(StoredValue::Association(items)) => {
-          let pairs: Vec<(Expr, Expr)> = items
-            .iter()
-            .map(|(k, v)| {
-              (
-                string_to_expr(k).unwrap_or_else(|_| Expr::String(k.clone())),
-                v.clone(),
-              )
-            })
-            .collect();
-          Expr::Association(pairs)
-        }
-        _ => unreachable!("is_assoc guarantees a stored Association"),
-      }
-    });
-    if let Err(err) = set_part_deep(&mut assoc_expr, &eval_indices, &rhs_value)
-    {
-      if emit_part_set_failure(&err, &var_name, &eval_indices) {
-        return Ok(rhs_value);
-      }
-      return Err(err);
-    }
-    let new_value = match &assoc_expr {
-      Expr::Association(items) => StoredValue::Association(
-        items
-          .iter()
-          .map(|(k, v)| (expr_to_string(k), v.clone()))
-          .collect(),
-      ),
-      // The whole association was replaced by a non-association value.
-      other => StoredValue::ExprVal(other.clone()),
-    };
-    crate::ENV.with(|e| {
-      e.borrow_mut_own_value(&var_name)
-        .insert(var_name.clone(), new_value)
-    });
-    crate::evaluator::part_extraction::note_part_assigned(&var_name);
-    return Ok(rhs_value);
-  }
-
   // General Part assignment: modify in-place if ExprVal, otherwise parse/modify/store
   let modified_in_place = crate::ENV.with(|e| {
     let mut env = e.borrow_mut_own_value(&var_name);
@@ -4296,21 +4235,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       return Ok(rhs_value);
     }
 
-    // Check if RHS is an association
-    if let Expr::Association(items) = &rhs_value {
-      let pairs: Vec<(String, Expr)> = items
-        .iter()
-        .map(|(k, v)| {
-          // Use expr_to_string for keys to preserve type info
-          // (e.g. Expr::String("x") → "\"x\"", Expr::Identifier("x") → "x")
-          (expr_to_string(k), v.clone())
-        })
-        .collect();
-      ENV.with(|e| {
-        e.borrow_mut_own_value(var_name)
-          .insert(var_name.clone(), StoredValue::Association(pairs))
-      });
-    } else if let Some((re, im)) =
+    if let Some((re, im)) =
       crate::functions::math_ast::machine_complex_shape(&rhs_value)
       && matches!(&rhs_value, Expr::BinaryOp { .. })
     {

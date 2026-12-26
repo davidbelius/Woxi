@@ -2454,17 +2454,6 @@ fn evaluate_expr_to_expr_uncached(
             // terminates the evaluation, as in wolframscript.
             evaluate_expr_to_expr(&parsed)
           }
-          StoredValue::Association(items) => {
-            // Convert stored association back to Expr::Association
-            let expr_items: Vec<(Expr, Expr)> = items
-              .into_iter()
-              .map(|(k, v)| {
-                let key_expr = string_to_expr(&k).unwrap_or(Expr::String(k));
-                (key_expr, v)
-              })
-              .collect();
-            Ok(Expr::Association(expr_items))
-          }
         }
       } else {
         #[cfg(not(target_arch = "wasm32"))]
@@ -2624,7 +2613,6 @@ fn evaluate_expr_to_expr_uncached(
         match stored {
           StoredValue::Raw(val) => return string_to_expr(&val),
           StoredValue::ExprVal(e) => return Ok(e),
-          StoredValue::Association(_) => {}
         }
       }
       Ok(Expr::Constant(name.clone()))
@@ -3723,13 +3711,9 @@ fn evaluate_expr_to_expr_uncached(
           // a non-list ExprVal. Read, decode, mutate, store back.
           let current = ENV.with(|e| e.borrow().get(var_name).cloned());
           let mut current_val = match current {
-            Some(StoredValue::ExprVal(e)) => e,
-            Some(StoredValue::Raw(s)) => crate::syntax::string_to_expr(&s)
-              .unwrap_or(Expr::List(vec![].into())),
             // An association gains the appended rule as an entry — the same
             // write `Append[assoc, rule]` followed by `Set` would make.
-            Some(StoredValue::Association(_)) => {
-              let assoc = evaluate_expr_to_expr(&args[0])?;
+            Some(StoredValue::ExprVal(assoc @ Expr::Association(_))) => {
               let appended = evaluate_expr_to_expr(&call(
                 if is_append { "Append" } else { "Prepend" },
                 vec![assoc, elem],
@@ -3737,6 +3721,9 @@ fn evaluate_expr_to_expr_uncached(
               crate::evaluator::assignment::set_ast(&args[0], &appended)?;
               return Ok(appended);
             }
+            Some(StoredValue::ExprVal(e)) => e,
+            Some(StoredValue::Raw(s)) => crate::syntax::string_to_expr(&s)
+              .unwrap_or(Expr::List(vec![].into())),
             // System variables like `$BoxForms` aren't in ENV until written —
             // first AppendTo seeds the env from the built-in default.
             _ => {
@@ -3851,14 +3838,6 @@ fn evaluate_expr_to_expr_uncached(
           }
           let current = ENV.with(|e| e.borrow().get(var_name).cloned());
           let mut items = match &current {
-            Some(StoredValue::Association(pairs)) => pairs
-              .iter()
-              .map(|(k, v)| {
-                let ke = crate::syntax::string_to_expr(k)
-                  .unwrap_or(Expr::String(k.clone()));
-                (ke, v.clone())
-              })
-              .collect::<Vec<_>>(),
             Some(StoredValue::ExprVal(Expr::Association(items))) => {
               items.clone()
             }
@@ -3891,16 +3870,9 @@ fn evaluate_expr_to_expr_uncached(
             }
           }
           let new_val = Expr::Association(items);
-          let pairs: Vec<(String, Expr)> = match &new_val {
-            Expr::Association(items) => items
-              .iter()
-              .map(|(k, v)| (expr_to_string(k), v.clone()))
-              .collect(),
-            _ => unreachable!(),
-          };
           ENV.with(|e| {
             e.borrow_mut_own_value(var_name)
-              .insert(var_name.clone(), StoredValue::Association(pairs));
+              .insert(var_name.clone(), StoredValue::ExprVal(new_val.clone()));
           });
           return Ok(new_val);
         }
@@ -3912,14 +3884,6 @@ fn evaluate_expr_to_expr_uncached(
           let key = evaluate_expr_to_expr(&args[1])?;
           let current = ENV.with(|e| e.borrow().get(var_name).cloned());
           let items = match &current {
-            Some(StoredValue::Association(pairs)) => pairs
-              .iter()
-              .map(|(k, v)| {
-                let ke = crate::syntax::string_to_expr(k)
-                  .unwrap_or(Expr::String(k.clone()));
-                (ke, v.clone())
-              })
-              .collect::<Vec<_>>(),
             Some(StoredValue::ExprVal(Expr::Association(items))) => {
               items.clone()
             }
@@ -3946,16 +3910,9 @@ fn evaluate_expr_to_expr_uncached(
             })
             .collect();
           let new_val = Expr::Association(filtered);
-          let pairs: Vec<(String, Expr)> = match &new_val {
-            Expr::Association(items) => items
-              .iter()
-              .map(|(k, v)| (expr_to_string(k), v.clone()))
-              .collect(),
-            _ => unreachable!(),
-          };
           ENV.with(|e| {
             e.borrow_mut_own_value(var_name)
-              .insert(var_name.clone(), StoredValue::Association(pairs));
+              .insert(var_name.clone(), StoredValue::ExprVal(new_val.clone()));
           });
           return Ok(new_val);
         }
@@ -4765,15 +4722,7 @@ fn evaluate_expr_to_expr_uncached(
         // shapes are wanted here, and this runs for every call whose head is
         // a symbol, so the store is asked what it holds before anything is
         // copied out of it — an association can be very large.
-        let head_is_association = ENV.with(|e| {
-          matches!(
-            e.borrow().get(name),
-            Some(
-              StoredValue::Association(_)
-                | StoredValue::ExprVal(Expr::Association(_))
-            )
-          )
-        });
+        let head_is_association = crate::symbol_holds_association(name);
         // A symbol holding an `InterpolatingFunction` (an NDSolve or
         // Interpolation result) is applied straight from the store: copying
         // out its whole data table on every call made sampling it O(points).

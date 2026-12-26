@@ -1082,7 +1082,6 @@ pub fn get_system_variable(name: &str) -> Option<Expr> {
         .and_then(|sv| match sv {
           crate::StoredValue::ExprVal(e) => Some(e),
           crate::StoredValue::Raw(s) => crate::syntax::string_to_expr(&s).ok(),
-          crate::StoredValue::Association(_) => None,
         })
         .unwrap_or_else(|| {
           Expr::List(
@@ -1146,7 +1145,6 @@ pub fn get_system_variable(name: &str) -> Option<Expr> {
         .and_then(|sv| match sv {
           crate::StoredValue::ExprVal(e) => Some(e),
           crate::StoredValue::Raw(s) => crate::syntax::string_to_expr(&s).ok(),
-          crate::StoredValue::Association(_) => None,
         })
         .unwrap_or_else(|| {
           Expr::List(

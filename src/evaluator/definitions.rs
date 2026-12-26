@@ -163,16 +163,6 @@ pub(crate) fn own_values(sym: &str) -> Vec<WrittenRule> {
     Some(crate::StoredValue::Raw(text)) => {
       crate::syntax::string_to_expr(&text).unwrap_or(Expr::Raw(text))
     }
-    Some(crate::StoredValue::Association(items)) => Expr::Association(
-      items
-        .iter()
-        .map(|(key, value)| {
-          let key = crate::syntax::string_to_expr(key)
-            .unwrap_or_else(|_| Expr::Identifier(key.clone()));
-          (key, value.clone())
-        })
-        .collect(),
-    ),
   };
   let delayed = DELAYED_OWN_VALUES.with(|m| {
     m.borrow().get(sym).is_some_and(|given| {

@@ -1,5 +1,72 @@
 use super::*;
 
+mod association_key_identity {
+  use super::*;
+
+  #[test]
+  fn context_path_does_not_rename_stored_keys() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"saved = $ContextPath; AppendTo[$ContextPath, "Packets`"];
+           key = Packets`peer[9]; other = Other`peer[9]; index = <||>;
+           index[key] = 17; index[other] := 4;
+           {ToString[key], index[key], index[other]}"#
+      )
+      .unwrap(),
+      "{peer[9], 17, 4}"
+    );
+    assert_eq!(
+      interpret(
+        r#"$ContextPath = saved;
+           {ToString[key], index[key], index[other], First[Keys[index]] === key,
+            KeyExistsQ[index, key], Lookup[index, key]}"#
+      )
+      .unwrap(),
+      "{Packets`peer[9], 17, 4, True, True, 17}"
+    );
+    assert_eq!(
+      interpret("index[key] = 23; {Length[index], index[key]}").unwrap(),
+      "{2, 23}"
+    );
+    assert_eq!(
+      interpret("index[other] =.; {Length[index], index[key]}").unwrap(),
+      "{1, 23}"
+    );
+  }
+
+  #[test]
+  fn nested_and_delayed_entries_keep_the_original_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"saved = $ContextPath; AppendTo[$ContextPath, "Model`"];
+           key = Model`item[3]; model = <|key -> <|"v" -> 6|>|>;
+           keyedDelayed = <||>; calls = 0; keyedDelayed[key] := ++calls;
+           $ContextPath = saved; ToString[key];
+           {model[key, "v"], Lookup[model, key]["v"], KeyExistsQ[model, key],
+            keyedDelayed[key], keyedDelayed[key]}"#
+      )
+      .unwrap(),
+      "{6, 6, True, 1, 2}"
+    );
+    assert_eq!(
+      interpret("AssociateTo[model, key -> 5]; {Length[model], model[key]}")
+        .unwrap(),
+      "{1, 5}"
+    );
+    assert_eq!(
+      interpret("model[[Key[key]]] = 12; {Keys[model] === {key}, model[key]}")
+        .unwrap(),
+      "{True, 12}"
+    );
+    assert_eq!(
+      interpret("KeyDropFrom[model, key]; {Length[model], calls}").unwrap(),
+      "{0, 2}"
+    );
+  }
+}
+
 mod associate_to {
   use super::*;
 
