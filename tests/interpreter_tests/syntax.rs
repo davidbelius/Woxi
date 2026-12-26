@@ -7954,6 +7954,19 @@ mod unevaluated {
     );
   }
 
+  #[test]
+  fn pure_function_null_parameter_uses_slots() {
+    assert_eq!(
+      interpret(
+        "{Function[Null, HoldComplete[#1, #2], HoldAll][2+3,1+1],
+        Function[Null, #1+1][4],
+        Function[Null, HoldComplete[#], HoldAllComplete][Unevaluated[3+4]]}"
+      )
+      .unwrap(),
+      "{HoldComplete[2 + 3, 1 + 1], 5, HoldComplete[Unevaluated[3 + 4]]}"
+    );
+  }
+
   // Regression: a pure function whose body wraps a Sequence in Unevaluated
   // (the standard Demonstrations idiom for conditionally splicing several
   // items into a list) must substitute its Slot without prematurely
