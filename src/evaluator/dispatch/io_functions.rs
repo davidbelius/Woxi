@@ -3579,18 +3579,18 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           s.clone()
         };
         let abs = crate::vfs::resolve(expanded);
-        // Normalize path components (resolve . and ..)
-        let mut components = Vec::new();
+        // Normalize without requiring the file to exist. PathBuf::pop
+        // stops at the filesystem root, even with excess parent segments.
+        let mut normalized = std::path::PathBuf::new();
         for component in abs.components() {
           match component {
             std::path::Component::ParentDir => {
-              components.pop();
+              normalized.pop();
             }
             std::path::Component::CurDir => {}
-            _ => components.push(component),
+            _ => normalized.push(component),
           }
         }
-        let normalized: std::path::PathBuf = components.iter().collect();
         return Some(Ok(Expr::String(
           normalized.to_string_lossy().into_owned(),
         )));

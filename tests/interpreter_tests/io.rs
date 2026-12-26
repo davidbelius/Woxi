@@ -5062,6 +5062,13 @@ mod expand_file_name {
   }
 
   #[test]
+  fn parent_segments_cannot_remove_the_root() {
+    assert_eq!(expand("/../../"), host_path("/"));
+    assert_eq!(expand("/one/../../two"), host_path("/two"));
+    assert_eq!(expand("/x/../../../a/b"), host_path("/a/b"));
+  }
+
+  #[test]
   fn resolves_current_directory() {
     assert_eq!(expand("/a/./b"), host_path("/a/b"));
   }
