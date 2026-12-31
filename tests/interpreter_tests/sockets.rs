@@ -645,10 +645,15 @@ mod sockets {
     #[test]
     fn socket_wait_yields_to_due_tasks_under_unrelated_listener_traffic() {
       clear_state();
+      // A direct peer that stays silent keeps each data callback busy
+      // without using Pause, which would itself pump scheduled tasks.
+      let silent = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+      let silent_port = silent.local_addr().unwrap().port();
+      interpret(&format!("silent = SocketConnect[{silent_port}];")).unwrap();
       interpret(concat!(
         "a = SocketOpen[0]; other = SocketOpen[0]; count = 0; ",
         "SocketListen[a, Identity]; ",
-        r#"SocketListen[other, HandlerFunctions -> <|"DataReceived" -> ((count++; Pause[.008]) &)|>]; "#,
+        r#"SocketListen[other, HandlerFunctions -> <|"DataReceived" -> ((count += Boole[!SocketReadyQ[silent, .008]]) &)|>]; "#,
         r#"pa = a["DestinationPort"];"#,
       )).unwrap();
       let other = port("other");
@@ -656,7 +661,7 @@ mod sockets {
         use std::io::Write;
         let mut stream =
           std::net::TcpStream::connect(("127.0.0.1", other)).unwrap();
-        for _ in 0..120 {
+        for _ in 0..200 {
           if stream.write_all(b"x").is_err() {
             break;
           }
@@ -665,7 +670,7 @@ mod sockets {
       });
       let result = interpret(concat!(
         "SessionSubmit[ScheduledTask[(at = count; ca = SocketConnect[pa]), {.08}]]; ",
-        "waited = SocketWaitNext[a, 1]; {waited === a, IntegerQ[at], at < 35}",
+        "waited = SocketWaitNext[a, 1]; {waited === a, IntegerQ[at], at < 25}",
       ));
       peer.join().unwrap();
       clear_state();
