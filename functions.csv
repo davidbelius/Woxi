@@ -2430,7 +2430,7 @@ DeleteObject,"Delete a socket listener or other session object",✅,effectful,11
 GeoDestination,"Geodesic destination point given distance and azimuth",✅,pure,7.0,2421
 LaplacianGaussianFilter,"image filtering",🚫,None,7.0,2421
 Restricted,"domain restriction",🚫,None,10.0,2421
-ScheduledTask,"task scheduling",🚫,None,10.0,2421
+ScheduledTask,"A held expression with a one-time or repeated schedule",✅,unevaluated,10.0,2421
 FractionalBrownianMotionProcess,"stochastic process",🚫,None,9.0,2425
 Hyphenation,"text processing",🚫,None,4.0,2425
 Manual,"documentation system",🚫,None,6.0,2425
@@ -2897,7 +2897,7 @@ FindGeoLocation,"",🚫,,7.0,2900
 MangoldtLambda,"Von Mangoldt function (Listable)",✅,pure,7.0,2900
 NoncentralFRatioDistribution,"Noncentral F-ratio distribution with PDF Mean and Variance",✅,pure,6.0,2900
 ProcessEstimator,"",🚫,,9.0,2900
-SessionSubmit,"",🚫,,11.2,2900
+SessionSubmit,"Submit a held expression for asynchronous or scheduled evaluation",✅,effectful,11.2,2900
 CantorStaircase,"Compute the Cantor staircase (devil's staircase) function",✅,pure,10.0,2911
 CosineDistance,"Cosine distance between vectors",✅,none,6.0,2911
 DifferenceQuotient,"Compute the forward difference quotient of an expression",✅,pure,10.4,2911
@@ -3592,7 +3592,7 @@ OuterPolygon,"",,,12.0,3636
 ParentNotebook,"",🚫,,10.0,3636
 ScalePadding,"",,,9.0,3636
 SmithWatermanSimilarity,"Local sequence-alignment similarity score",✅,pure,7.0,3636
-TaskRemove,"",🚫,,11.2,3636
+TaskRemove,"Cancel a task and remove it from the session",✅,effectful,11.2,3636
 TopHatTransform,"",🚫,,7.0,3636
 WarpingCorrespondence,"Dynamic time warping alignment path between two numeric sequences",✅,pure,11.0,3636
 WindVectorData,"",🚫,,10.0,3636
@@ -4593,7 +4593,7 @@ PowerSymmetricPolynomial,"Power sum symmetric polynomial in given data (scalar o
 ResourceRemove,"",🚫,,11.0,4707
 SearchIndexObject,"",🚫,,10.2,4707
 SimilarityRules,"",,,7.0,4707
-Tasks,"",🚫,,11.2,4707
+Tasks,"List the tasks in this session",✅,effectful,11.2,4707
 TrainingProgressCheckpointing,"",🚫,,11.1,4707
 TrainingUpdateSchedule,"",🚫,,12.1,4707
 TravelMethod,"",🚫,,10.3,4707
@@ -4678,7 +4678,7 @@ SquareIntersection,"Operator without built-in meaning displayed infix",✅,pure,
 StatusCentrality,"",,,9.0,4809
 SubsetReplace,"Replaces every non-overlapping subset matching a pattern in a list",✅,pure,12.1,4809
 SystemsModelLinearity,"",🚫,,10.0,4809
-TaskExecute,"",🚫,,11.2,4809
+TaskExecute,"Execute a session task immediately",✅,effectful,11.2,4809
 TemplateWith,"",,,10.0,4809
 TransitionDirection,"",🚫,,9.0,4809
 TransitionDuration,"",🚫,,9.0,4809
@@ -4807,7 +4807,7 @@ SetCookies,"",🚫,,11.0,4947
 StackBegin,"",,,2.0,4947
 StandardOceanData,"",🚫,,10.3,4947
 Succeeds,"Operator without built-in meaning displayed infix",✅,pure,3.0,4947
-TaskSuspend,"",🚫,,11.2,4947
+TaskSuspend,"Suspend a session task",✅,effectful,11.2,4947
 TouchscreenAutoZoom,"",🚫,,9.0,4947
 TunnelData,"",🚫,,10.0,4947
 URLExpand,"",🚫,,10.0,4947
@@ -5208,7 +5208,7 @@ SucceedsTilde,"Operator without built-in meaning displayed infix",✅,pure,3.0,5
 SuchThat,"Operator without built-in meaning displayed infix",✅,pure,3.0,5390
 SynthesizeMissingValues,"",🚫,,12.0,5390
 SystemModels,"",🚫,,11.3,5390
-TaskResume,"",🚫,,11.2,5390
+TaskResume,"Resume a suspended session task",✅,effectful,11.2,5390
 TildeFullEqual,"Operator without built-in meaning displayed infix",✅,pure,3.0,5390
 TimeFormat,"",,,10.0,5390
 UpArrowBar,"Operator without built-in meaning displayed infix",✅,pure,3.0,5390
@@ -6074,7 +6074,7 @@ SystemsModelControllerData,"",🚫,,12.3,
 TanDegrees,"Compute tangent of angle in degrees",✅,pure,14.1,
 TargetStructure,"",🚫,,13.3,
 TargetSystem,"",🚫,,12.0,
-TaskObject,"",🚫,,11.2,
+TaskObject,"A handle to a scheduled or asynchronous task",✅,unevaluated,11.2,
 TerminatedEvaluation,"",,,13.2,
 TernaryListPlot,"Plots triples as points in a ternary diagram",✅,pure,13.1,
 TernaryPlotCorners,"",,,13.1,
