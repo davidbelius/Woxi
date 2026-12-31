@@ -557,17 +557,55 @@ mod sockets {
     }
 
     #[test]
+    fn repeating_task_can_remove_itself_during_a_listener_wait() {
+      clear_state();
+      let start = std::time::Instant::now();
+      let result = interpret(concat!(
+        "a = SocketOpen[0]; SocketListen[a, Identity]; n = 0; ",
+        "t = SessionSubmit[ScheduledTask[(n++; If[n === 3, TaskRemove[t]]), .02]]; ",
+        "waited = Head[SocketWaitNext[a, .18]]; {waited, n, Length[Tasks[]]}",
+      ));
+      let elapsed = start.elapsed();
+      clear_state();
+      assert_eq!(result.unwrap(), "{SocketWaitNext, 3, 0}");
+      assert!(
+        elapsed >= std::time::Duration::from_millis(170),
+        "{elapsed:?}"
+      );
+    }
+
+    #[test]
     fn scheduled_callback_can_make_both_sockets_ready_during_wait_all() {
       clear_state();
-      let result = interpret(concat!(
+      interpret(concat!(
         "a = SocketOpen[0]; b = SocketOpen[0]; SocketListen[a, Identity]; SocketListen[b, Identity]; ",
         r#"pa = a["DestinationPort"]; pb = b["DestinationPort"]; "#,
+      )).unwrap();
+      let (a, b) = (port("a"), port("b"));
+      let (done, watchdog) = std::sync::mpsc::channel();
+      let peer = std::thread::spawn(move || {
+        if watchdog
+          .recv_timeout(std::time::Duration::from_millis(700))
+          .is_ok()
+        {
+          return;
+        }
+        // Even a broken timer and TimeConstrained path can finish after
+        // these independent connections deliver both readiness events.
+        let _a = std::net::TcpStream::connect(("127.0.0.1", a)).unwrap();
+        let _b = std::net::TcpStream::connect(("127.0.0.1", b)).unwrap();
+      });
+      let result = interpret(concat!(
+        "fired = False; ",
         "SessionSubmit[ScheduledTask[(ca = SocketConnect[pa]; Pause[.04]; ",
-        "cb = SocketConnect[pb]; Pause[.04]), {.03}]]; ",
-        "TimeConstrained[SocketWaitAll[{b, a}], 1, timed] === {b, a}",
+        "cb = SocketConnect[pb]; Pause[.04]; fired = True), {.03}]]; ",
+        "waited = TimeConstrained[SocketWaitAll[{b, a}], 2, timed]; {waited === {b, a}, fired}",
       ));
+      let watchdog_disarmed = done.send(()).is_ok();
+      peer.join().unwrap();
       clear_state();
-      assert_eq!(result.unwrap(), "True");
+      assert!(watchdog_disarmed, "scheduled readiness arrived too late");
+      assert_eq!(result.unwrap(), "{True, True}");
     }
 
     #[test]
