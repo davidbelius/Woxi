@@ -529,13 +529,13 @@ mod sockets {
            old = 0; accepted = 0; received = 0;
            Do[
              SocketListen[srv, HandlerFunctions -> <|
-               "Accepted" -> (old += 1) &
+               "Accepted" -> ((old += 1) &)
              |>];
              Pause[0.02], {{8}}
            ];
            lis = SocketListen[srv, HandlerFunctions -> <|
-             "Accepted" -> (accepted += 1) &,
-             "DataReceived" -> (received += Length[#["DataByteArray"]]) &
+             "Accepted" -> ((accepted += 1) &),
+             "DataReceived" -> ((received += Length[#["DataByteArray"]]) &)
            |>];
            Pause[0.1];
            clients = Table[SocketConnect[port], {{16}}];
@@ -545,6 +545,7 @@ mod sockets {
            Scan[Close, clients]; Close[srv]; result"#,
         wait = wait_until("accepted >= 16 && received >= 16"),
       );
+      let script = script.replace('\n', " ");
       assert_eq!(interpret(&script).unwrap(), "{0, 16, 16, True}");
     }
 
@@ -555,7 +556,7 @@ mod sockets {
         r#"srv = SocketOpen[0]; port = srv["DestinationPort"];
            accepted = 0;
            lis = SocketListen[srv, HandlerFunctions -> <|
-             "Accepted" -> (accepted += 1; DeleteObject[lis]) &
+             "Accepted" -> ((accepted += 1; DeleteObject[lis]) &)
            |>];
            clients = Table[SocketConnect[port], {{16}}];
            {wait} Pause[0.1];
@@ -563,6 +564,7 @@ mod sockets {
            Scan[Close, clients]; Close[srv]; result"#,
         wait = wait_until("accepted > 0"),
       );
+      let script = script.replace('\n', " ");
       assert_eq!(interpret(&script).unwrap(), "{1, True}");
     }
 
