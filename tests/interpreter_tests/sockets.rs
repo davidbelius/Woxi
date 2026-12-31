@@ -522,24 +522,30 @@ mod sockets {
     use super::*;
 
     #[test]
-    fn replacement_listener_accepts_a_burst_after_idle() {
+    fn replacing_listener_routes_each_connection_to_the_new_handler_once() {
       clear_state();
       let script = format!(
         r#"srv = SocketOpen[0]; port = srv["DestinationPort"];
-           old = 0; received = 0;
-           lis = SocketListen[srv, (old += Length[#["DataByteArray"]]) &];
-           Pause[0.1];
-           DeleteObject[lis];
-           lis = SocketListen[srv, (received += Length[#["DataByteArray"]]) &];
+           old = 0; accepted = 0; received = 0;
+           Do[
+             SocketListen[srv, HandlerFunctions -> <|
+               "Accepted" -> (old += 1) &
+             |>];
+             Pause[0.02], {{8}}
+           ];
+           lis = SocketListen[srv, HandlerFunctions -> <|
+             "Accepted" -> (accepted += 1) &,
+             "DataReceived" -> (received += Length[#["DataByteArray"]]) &
+           |>];
            Pause[0.1];
            clients = Table[SocketConnect[port], {{16}}];
            Scan[(WriteString[#, "x"]) &, clients];
-           {wait}
-           result = {{old, received}};
+           {wait} Pause[0.05];
+           result = {{old, accepted, received, srv["SocketListener"] === lis}};
            Scan[Close, clients]; Close[srv]; result"#,
-        wait = wait_until("received >= 16"),
+        wait = wait_until("accepted >= 16 && received >= 16"),
       );
-      assert_eq!(interpret(&script).unwrap(), "{0, 16}");
+      assert_eq!(interpret(&script).unwrap(), "{0, 16, 16, True}");
     }
 
     #[test]
