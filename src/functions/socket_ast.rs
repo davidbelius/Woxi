@@ -1344,28 +1344,48 @@ pub fn pump_socket_events() {
 /// a caller waiting on a server sees its clients' traffic.
 #[cfg(not(target_arch = "wasm32"))]
 fn drain_events() -> Vec<String> {
+  dispatch_events(None, None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dispatch_events(
+  first: Option<SocketEvent>,
+  deadline: Option<Instant>,
+) -> Vec<String> {
   let mut fired = Vec::new();
-  if PENDING_EVENTS.load(Ordering::Relaxed) == 0 {
+  if first.is_none() && PENDING_EVENTS.load(Ordering::Relaxed) == 0 {
     return fired;
   }
-  // A handler that pauses or waits reaches a pump point of its own; letting
-  // it run the queue would reorder events behind the handler's own back.
-  if IN_PUMP.with(std::cell::Cell::get) {
+  // A handler that pauses or waits must not consume subsequent events
+  // before the handler returns.
+  if IN_PUMP.with(|flag| flag.replace(true)) {
+    debug_assert!(first.is_none());
     return fired;
   }
-  IN_PUMP.with(|f| f.set(true));
+  struct ResetPump;
+  impl Drop for ResetPump {
+    fn drop(&mut self) {
+      IN_PUMP.with(|flag| flag.set(false));
+    }
+  }
+  let _reset = ResetPump;
+  let mut next = first;
   loop {
-    let event = BUS.with(|bus| bus.rx.try_recv().ok());
+    let event = next
+      .take()
+      .or_else(|| BUS.with(|bus| bus.rx.try_recv().ok()));
     let Some(event) = event else { break };
     PENDING_EVENTS.fetch_sub(1, Ordering::Relaxed);
-    // An `Accepted` event names a socket the accept thread could not
-    // register itself, so the registry catches up before the lookup.
+    // Register accepted sockets before looking up their handlers.
     register_accepted();
     if let Some(source) = handle_event(&event) {
       fired.push(source);
     }
+    // Constant traffic on an unrelated listener must not extend the wait.
+    if deadline.is_some_and(|at| Instant::now() >= at) {
+      break;
+    }
   }
-  IN_PUMP.with(|f| f.set(false));
   fired
 }
 
@@ -1879,6 +1899,22 @@ fn wait_targets(expr: &Expr) -> Option<Vec<String>> {
   }
 }
 
+/// TCP servers with active listeners report readiness through the bus.
+/// Direct streams can become readable without posting any event.
+#[cfg(not(target_arch = "wasm32"))]
+fn can_wait_on_bus(targets: &[String]) -> bool {
+  !IN_PUMP.with(std::cell::Cell::get)
+    && with_registry(|reg| {
+      targets.iter().all(|uuid| {
+        reg.entries.get(uuid).is_some_and(|entry| {
+          !entry.closed
+            && entry.listener.is_some()
+            && entry.listener_id.is_some()
+        })
+      })
+    })
+}
+
 /// Shared body of `SocketWaitNext` and `SocketWaitAll`.
 ///
 /// "Activity" on a socket is an event its listener handled — including one
@@ -1896,14 +1932,26 @@ fn socket_wait(name: &str, args: &[Expr], all: bool) -> Expr {
   let timeout = match args.get(1) {
     None => None,
     Some(expr) => match crate::functions::math_ast::try_eval_to_f64(expr) {
-      Some(seconds) if seconds >= 0.0 => Some(Duration::from_secs_f64(seconds)),
-      _ => return unevaluated(name, args),
+      Some(seconds) => match Duration::try_from_secs_f64(seconds) {
+        Ok(duration) => Some(duration),
+        Err(_) => return unevaluated(name, args),
+      },
+      None => return unevaluated(name, args),
     },
   };
-  let deadline = timeout.map(|t| Instant::now() + t);
+  let deadline = match timeout {
+    Some(duration) => match Instant::now().checked_add(duration) {
+      Some(at) => Some(at),
+      None => return unevaluated(name, args),
+    },
+    None => None,
+  };
+  // A zero-timeout probe still checks events already queued.
+  let dispatch_deadline = deadline.filter(|_| timeout != Some(Duration::ZERO));
   let mut seen: Vec<String> = Vec::new();
+  let mut received = None;
   loop {
-    for source in drain_events() {
+    for source in dispatch_events(received.take(), dispatch_deadline) {
       if targets.contains(&source) && !seen.contains(&source) {
         seen.push(source);
       }
@@ -1925,10 +1973,26 @@ fn socket_wait(name: &str, args: &[Expr], all: bool) -> Expr {
     if !all && let Some(first) = seen.first() {
       return socket_expr(first);
     }
-    if deadline.is_some_and(|d| Instant::now() >= d) {
-      return unevaluated(name, args);
+    let remaining = match deadline {
+      Some(at) => match at.checked_duration_since(Instant::now()) {
+        Some(duration) if !duration.is_zero() => Some(duration),
+        _ => return unevaluated(name, args),
+      },
+      None => None,
+    };
+    if can_wait_on_bus(&targets) {
+      received = BUS.with(|bus| match remaining {
+        Some(duration) => bus.rx.recv_timeout(duration).ok(),
+        None => bus.rx.recv().ok(),
+      });
+      if received.is_none() {
+        return unevaluated(name, args);
+      }
+    } else {
+      // Preserve readiness probes for mixed, direct and nested waits.
+      let slice = Duration::from_millis(1);
+      std::thread::sleep(remaining.map_or(slice, |time| time.min(slice)));
     }
-    std::thread::sleep(Duration::from_millis(1));
   }
 }
 

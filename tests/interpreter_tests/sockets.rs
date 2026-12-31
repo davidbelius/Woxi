@@ -507,6 +507,147 @@ mod sockets {
       assert_eq!(interpret(&script).unwrap(), "True");
     }
 
+    fn port(socket: &str) -> u16 {
+      interpret(&format!(r#"{socket}["DestinationPort"]"#))
+        .unwrap()
+        .parse()
+        .unwrap()
+    }
+
+    #[test]
+    fn listener_wait_uses_event_order_and_runs_unrelated_callbacks_once() {
+      clear_state();
+      interpret(concat!(
+        "a = SocketOpen[0]; b = SocketOpen[0]; other = SocketOpen[0]; ",
+        "order = {}; ",
+        r#"SocketListen[a, HandlerFunctions -> <|"Accepted" -> (AppendTo[order, 1] &)|>]; "#,
+        r#"SocketListen[b, HandlerFunctions -> <|"Accepted" -> (AppendTo[order, 2] &)|>]; "#,
+        r#"SocketListen[other, HandlerFunctions -> <|"Accepted" -> (AppendTo[order, 3] &)|>];"#,
+      )).unwrap();
+      let (a, b, other) = (port("a"), port("b"), port("other"));
+      let peer = std::thread::spawn(move || {
+        let mut connections = Vec::new();
+        for port in [other, b, a] {
+          std::thread::sleep(std::time::Duration::from_millis(60));
+          connections
+            .push(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
+        }
+        connections
+      });
+      let result = interpret(
+        "first = SocketWaitNext[{a, b}, 3]; following = SocketWaitNext[a, 3];          {first === b, following === a, order}",
+      );
+      drop(peer.join().unwrap());
+      clear_state();
+      assert_eq!(result.unwrap(), "{True, True, {3, 2, 1}}");
+    }
+
+    #[test]
+    fn listener_wait_all_preserves_input_order_across_staggered_arrivals() {
+      clear_state();
+      interpret("a = SocketOpen[0]; b = SocketOpen[0]; SocketListen[a, Identity]; SocketListen[b, Identity];").unwrap();
+      let (a, b) = (port("a"), port("b"));
+      let peer = std::thread::spawn(move || {
+        let mut connections = Vec::new();
+        for port in [b, a] {
+          std::thread::sleep(std::time::Duration::from_millis(60));
+          connections
+            .push(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
+        }
+        connections
+      });
+      let result = interpret("SocketWaitAll[{a, b}, 3] === {a, b}");
+      drop(peer.join().unwrap());
+      clear_state();
+      assert_eq!(result.unwrap(), "True");
+    }
+
+    #[test]
+    fn listener_wait_does_not_restart_its_timeout_after_unrelated_events() {
+      clear_state();
+      interpret(concat!(
+        "a = SocketOpen[0]; other = SocketOpen[0]; count = 0; ",
+        "SocketListen[a, Identity]; ",
+        r#"SocketListen[other, HandlerFunctions -> <|"Accepted" -> (count += 1 &)|>];"#,
+      )).unwrap();
+      let other = port("other");
+      let peer = std::thread::spawn(move || {
+        let mut connections = Vec::new();
+        for _ in 0..20 {
+          std::thread::sleep(std::time::Duration::from_millis(40));
+          connections
+            .push(std::net::TcpStream::connect(("127.0.0.1", other)).unwrap());
+        }
+        connections
+      });
+      let start = std::time::Instant::now();
+      let result =
+        interpret("{Head[SocketWaitNext[a, 0.3]], count > 0, count < 20}");
+      let elapsed = start.elapsed();
+      drop(peer.join().unwrap());
+      clear_state();
+      assert_eq!(result.unwrap(), "{SocketWaitNext, True, True}");
+      assert!(
+        elapsed < std::time::Duration::from_millis(750),
+        "{elapsed:?}"
+      );
+    }
+
+    #[test]
+    fn nested_listener_wait_leaves_queued_callbacks_for_outer_dispatch() {
+      clear_state();
+      interpret(concat!(
+        "a = SocketOpen[0]; count = 0; nested = Null; ",
+        r#"SocketListen[a, HandlerFunctions -> <|"Accepted" -> "#,
+        "((count += 1; If[count === 1, nested = Head[SocketWaitNext[a, 0.2]]]) &)",
+        "|>];",
+      )).unwrap();
+      let a = port("a");
+      let peer = std::thread::spawn(move || {
+        let mut connections = Vec::new();
+        for _ in 0..2 {
+          std::thread::sleep(std::time::Duration::from_millis(60));
+          connections
+            .push(std::net::TcpStream::connect(("127.0.0.1", a)).unwrap());
+        }
+        connections
+      });
+      let result = interpret(
+        "first = SocketWaitNext[a, 3]; Pause[0.05]; {first === a, nested, count}",
+      );
+      drop(peer.join().unwrap());
+      clear_state();
+      assert_eq!(result.unwrap(), "{True, SocketWaitNext, 2}");
+    }
+
+    #[test]
+    fn mixed_wait_still_reports_direct_stream_readiness_and_eof() {
+      clear_state();
+      let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+      let port = listener.local_addr().unwrap().port();
+      let peer = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        drop(stream);
+      });
+      let result = interpret(&format!(
+        "a = SocketOpen[0]; SocketListen[a, Identity];          c = SocketConnect[{port}]; SocketWaitNext[{{a, c}}, 3] === c",
+      ));
+      peer.join().unwrap();
+      clear_state();
+      assert_eq!(result.unwrap(), "True");
+    }
+
+    #[test]
+    fn listener_zero_timeout_reports_no_activity_without_blocking() {
+      clear_state();
+      let result = interpret(
+        "a = SocketOpen[0]; SocketListen[a, Identity];          {Head[SocketWaitNext[a, 0]], Head[SocketWaitAll[{a}, 0]]}",
+      );
+      clear_state();
+      assert_eq!(result.unwrap(), "{SocketWaitNext, SocketWaitAll}");
+    }
+
     #[test]
     fn socket_wait_all_stays_unevaluated_when_nothing_arrives() {
       clear_state();
