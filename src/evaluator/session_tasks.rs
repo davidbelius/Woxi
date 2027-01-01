@@ -216,7 +216,7 @@ pub(crate) fn dispatch(
   Ok(unevaluated(name, args))
 }
 
-fn next_deadline() -> Option<Instant> {
+pub(crate) fn next_deadline() -> Option<Instant> {
   if PUMPING.get() {
     return None;
   }

@@ -272,6 +272,12 @@ fn raise_limit_abort() -> InterpreterError {
   InterpreterError::Abort
 }
 
+/// The earliest enclosing time limit, for blocking operations.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn time_deadline() -> Option<Instant> {
+  STATE.with(|s| s.deadline.get())
+}
+
 /// Seconds left until the earliest enclosing `TimeConstrained` deadline
 /// (`TimeRemaining[]`), `None` outside any.
 pub(crate) fn time_remaining() -> Option<f64> {

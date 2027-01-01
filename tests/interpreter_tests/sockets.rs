@@ -554,6 +554,141 @@ mod sockets {
     }
 
     #[test]
+    fn scheduled_tasks_run_during_wait_without_signaling_socket_readiness() {
+      clear_state();
+      let result = interpret(concat!(
+        "srv = SocketOpen[0]; SocketListen[srv, Identity]; seen = {}; ",
+        "gone = SessionSubmit[ScheduledTask[AppendTo[seen, cancelled], {.1}]]; ",
+        "SessionSubmit[ScheduledTask[(AppendTo[seen, first]; TaskRemove[gone]; ",
+        "SessionSubmit[ScheduledTask[AppendTo[seen, followup], {.02}]]), {.03}]]; ",
+        "waited = Head[SocketWaitNext[srv, .2]]; {waited, seen, Length[Tasks[]]}",
+      ));
+      clear_state();
+      assert_eq!(result.unwrap(), "{SocketWaitNext, {first, followup}, 0}");
+    }
+
+    #[test]
+    fn repeating_task_can_remove_itself_during_a_listener_wait() {
+      clear_state();
+      let start = std::time::Instant::now();
+      let result = interpret(concat!(
+        "a = SocketOpen[0]; SocketListen[a, Identity]; n = 0; ",
+        "t = SessionSubmit[ScheduledTask[(n++; If[n === 3, TaskRemove[t]]), .02]]; ",
+        "waited = Head[SocketWaitNext[a, .18]]; {waited, n, Length[Tasks[]]}",
+      ));
+      let elapsed = start.elapsed();
+      clear_state();
+      assert_eq!(result.unwrap(), "{SocketWaitNext, 3, 0}");
+      assert!(
+        elapsed >= std::time::Duration::from_millis(170),
+        "{elapsed:?}"
+      );
+    }
+
+    #[test]
+    fn scheduled_callback_can_make_both_sockets_ready_during_wait_all() {
+      clear_state();
+      interpret(concat!(
+        "a = SocketOpen[0]; b = SocketOpen[0]; SocketListen[a, Identity]; SocketListen[b, Identity]; ",
+        r#"pa = a["DestinationPort"]; pb = b["DestinationPort"]; "#,
+      )).unwrap();
+      let (a, b) = (port("a"), port("b"));
+      let (done, watchdog) = std::sync::mpsc::channel();
+      let peer = std::thread::spawn(move || {
+        if watchdog
+          .recv_timeout(std::time::Duration::from_millis(700))
+          .is_ok()
+        {
+          return;
+        }
+        // Even a broken timer and TimeConstrained path can finish after
+        // these independent connections deliver both readiness events.
+        let _a = std::net::TcpStream::connect(("127.0.0.1", a)).unwrap();
+        let _b = std::net::TcpStream::connect(("127.0.0.1", b)).unwrap();
+      });
+      let result = interpret(concat!(
+        "fired = False; ",
+        "SessionSubmit[ScheduledTask[(ca = SocketConnect[pa]; Pause[.04]; ",
+        "cb = SocketConnect[pb]; Pause[.04]; fired = True), {.03}]]; ",
+        "waited = TimeConstrained[SocketWaitAll[{b, a}], 2, timed]; {waited === {b, a}, fired}",
+      ));
+      let watchdog_disarmed = done.send(()).is_ok();
+      peer.join().unwrap();
+      clear_state();
+      assert!(watchdog_disarmed, "scheduled readiness arrived too late");
+      assert_eq!(result.unwrap(), "{True, True}");
+    }
+
+    #[test]
+    fn scheduled_callback_errors_escape_the_wait() {
+      clear_state();
+      let result = interpret(concat!(
+        "a = SocketOpen[0]; SocketListen[a, Identity]; ",
+        "SessionSubmit[ScheduledTask[Throw[42, token], {.03}]]; ",
+        "Catch[SocketWaitNext[a, .5], token]",
+      ));
+      clear_state();
+      assert_eq!(result.unwrap(), "42");
+    }
+
+    #[test]
+    fn time_constraint_interrupts_socket_wait_without_a_socket_timeout() {
+      clear_state();
+      interpret("a = SocketOpen[0]; SocketListen[a, Identity];").unwrap();
+      let a = port("a");
+      // Safety net to unblock a regression in the indefinite receive path.
+      let peer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        std::net::TcpStream::connect(("127.0.0.1", a)).unwrap()
+      });
+      let start = std::time::Instant::now();
+      let result = interpret("TimeConstrained[SocketWaitNext[a], .05, timed]");
+      let elapsed = start.elapsed();
+      drop(peer.join().unwrap());
+      clear_state();
+      assert_eq!(result.unwrap(), "timed");
+      assert!(
+        elapsed < std::time::Duration::from_millis(500),
+        "{elapsed:?}"
+      );
+    }
+
+    #[test]
+    fn socket_wait_yields_to_due_tasks_under_unrelated_listener_traffic() {
+      clear_state();
+      // A direct peer that stays silent keeps each data callback busy
+      // without using Pause, which would itself pump scheduled tasks.
+      let silent = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+      let silent_port = silent.local_addr().unwrap().port();
+      interpret(&format!("silent = SocketConnect[{silent_port}];")).unwrap();
+      interpret(concat!(
+        "a = SocketOpen[0]; other = SocketOpen[0]; count = 0; ",
+        "SocketListen[a, Identity]; ",
+        r#"SocketListen[other, HandlerFunctions -> <|"DataReceived" -> ((count += Boole[!SocketReadyQ[silent, .008]]) &)|>]; "#,
+        r#"pa = a["DestinationPort"];"#,
+      )).unwrap();
+      let other = port("other");
+      let peer = std::thread::spawn(move || {
+        use std::io::Write;
+        let mut stream =
+          std::net::TcpStream::connect(("127.0.0.1", other)).unwrap();
+        for _ in 0..200 {
+          if stream.write_all(b"x").is_err() {
+            break;
+          }
+          std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+      });
+      let result = interpret(concat!(
+        "SessionSubmit[ScheduledTask[(at = count; ca = SocketConnect[pa]), {.08}]]; ",
+        "waited = SocketWaitNext[a, 1]; {waited === a, IntegerQ[at], at < 25}",
+      ));
+      peer.join().unwrap();
+      clear_state();
+      assert_eq!(result.unwrap(), "{True, True, True}");
+    }
+
+    #[test]
     fn listener_wait_all_preserves_input_order_across_staggered_arrivals() {
       clear_state();
       interpret("a = SocketOpen[0]; b = SocketOpen[0]; SocketListen[a, Identity]; SocketListen[b, Identity];").unwrap();

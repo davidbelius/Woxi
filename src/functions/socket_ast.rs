@@ -1422,13 +1422,30 @@ pub fn pump_socket_events() {
 /// a caller waiting on a server sees its clients' traffic.
 #[cfg(not(target_arch = "wasm32"))]
 fn drain_events() -> Vec<String> {
-  dispatch_events(None, None)
+  dispatch_events(None, || false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct SocketPumpGuard(bool);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SocketPumpGuard {
+  fn enter() -> Self {
+    Self(IN_PUMP.with(|flag| flag.replace(true)))
+  }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for SocketPumpGuard {
+  fn drop(&mut self) {
+    IN_PUMP.with(|flag| flag.set(self.0));
+  }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn dispatch_events(
   first: Option<SocketEvent>,
-  deadline: Option<Instant>,
+  should_yield: impl Fn() -> bool,
 ) -> Vec<String> {
   let mut fired = Vec::new();
   if first.is_none() && PENDING_EVENTS.load(Ordering::Relaxed) == 0 {
@@ -1436,17 +1453,11 @@ fn dispatch_events(
   }
   // A handler that pauses or waits must not consume subsequent events
   // before the handler returns.
-  if IN_PUMP.with(|flag| flag.replace(true)) {
+  let guard = SocketPumpGuard::enter();
+  if guard.0 {
     debug_assert!(first.is_none());
     return fired;
   }
-  struct ResetPump;
-  impl Drop for ResetPump {
-    fn drop(&mut self) {
-      IN_PUMP.with(|flag| flag.set(false));
-    }
-  }
-  let _reset = ResetPump;
   let mut next = first;
   loop {
     let event = next
@@ -1459,8 +1470,8 @@ fn dispatch_events(
     if let Some(source) = handle_event(&event) {
       fired.push(source);
     }
-    // Constant traffic on an unrelated listener must not extend the wait.
-    if deadline.is_some_and(|at| Instant::now() >= at) {
+    // A handler can schedule an earlier timer or spend time evaluating.
+    if should_yield() {
       break;
     }
   }
@@ -2001,6 +2012,16 @@ fn can_wait_on_bus(targets: &[String]) -> bool {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn socket_wait_deadline(timeout: Option<Instant>) -> Option<Instant> {
+  use crate::evaluator::{resource_limits, session_tasks};
+  timeout
+    .into_iter()
+    .chain(session_tasks::next_deadline())
+    .chain(resource_limits::time_deadline())
+    .min()
+}
+
 /// Shared body of `SocketWaitNext` and `SocketWaitAll`.
 ///
 /// "Activity" on a socket is an event its listener handled — including one
@@ -2008,27 +2029,33 @@ fn can_wait_on_bus(targets: &[String]) -> bool {
 /// waiting on the wire. Running out of time leaves the call unevaluated,
 /// which is what wolframscript does when nothing arrives.
 #[cfg(not(target_arch = "wasm32"))]
-fn socket_wait(name: &str, args: &[Expr], all: bool) -> Expr {
+fn socket_wait(
+  name: &str,
+  args: &[Expr],
+  all: bool,
+) -> Result<Expr, InterpreterError> {
+  use crate::evaluator::{resource_limits, session_tasks};
+  use std::sync::mpsc::RecvTimeoutError;
   let Some(targets) = wait_targets(&args[0]) else {
-    return unevaluated(name, args);
+    return Ok(unevaluated(name, args));
   };
   if targets.is_empty() {
-    return unevaluated(name, args);
+    return Ok(unevaluated(name, args));
   }
   let timeout = match args.get(1) {
     None => None,
     Some(expr) => match crate::functions::math_ast::try_eval_to_f64(expr) {
       Some(seconds) => match Duration::try_from_secs_f64(seconds) {
         Ok(duration) => Some(duration),
-        Err(_) => return unevaluated(name, args),
+        Err(_) => return Ok(unevaluated(name, args)),
       },
-      None => return unevaluated(name, args),
+      None => return Ok(unevaluated(name, args)),
     },
   };
   let deadline = match timeout {
     Some(duration) => match Instant::now().checked_add(duration) {
       Some(at) => Some(at),
-      None => return unevaluated(name, args),
+      None => return Ok(unevaluated(name, args)),
     },
     None => None,
   };
@@ -2037,45 +2064,61 @@ fn socket_wait(name: &str, args: &[Expr], all: bool) -> Expr {
   let mut seen: Vec<String> = Vec::new();
   let mut received = None;
   loop {
-    for source in dispatch_events(received.take(), dispatch_deadline) {
+    // A received event belongs to this dispatcher even if a limit expired
+    // while it was in flight. Account for it before propagating the limit.
+    for source in dispatch_events(received.take(), || {
+      socket_wait_deadline(dispatch_deadline)
+        .is_some_and(|at| Instant::now() >= at)
+    }) {
       if targets.contains(&source) && !seen.contains(&source) {
         seen.push(source);
       }
     }
+    resource_limits::check_limits()?;
+    {
+      // Compound expressions in a task normally pump sockets between
+      // statements. Keep those events queued for this wait to observe.
+      let _guard = SocketPumpGuard::enter();
+      session_tasks::pump()?;
+    }
+    resource_limits::check_limits()?;
     for target in &targets {
       if !seen.contains(target) && socket_ready(target) {
         seen.push(target.clone());
       }
     }
     if all && seen.len() == targets.len() {
-      return Expr::List(
+      return Ok(Expr::List(
         targets
           .iter()
           .map(|u| socket_expr(u))
           .collect::<Vec<_>>()
           .into(),
-      );
+      ));
     }
     if !all && let Some(first) = seen.first() {
-      return socket_expr(first);
+      return Ok(socket_expr(first));
     }
-    let remaining = match deadline {
-      Some(at) => match at.checked_duration_since(Instant::now()) {
-        Some(duration) if !duration.is_zero() => Some(duration),
-        _ => return unevaluated(name, args),
-      },
-      None => None,
-    };
+    if deadline.is_some_and(|at| Instant::now() >= at) {
+      return Ok(unevaluated(name, args));
+    }
+    let remaining = socket_wait_deadline(deadline)
+      .map(|at| at.saturating_duration_since(Instant::now()));
     if can_wait_on_bus(&targets) {
-      received = BUS.with(|bus| match remaining {
-        Some(duration) => bus.rx.recv_timeout(duration).ok(),
-        None => bus.rx.recv().ok(),
-      });
-      if received.is_none() {
-        return unevaluated(name, args);
+      match BUS.with(|bus| match remaining {
+        Some(duration) => bus.rx.recv_timeout(duration),
+        None => bus.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+      }) {
+        Ok(event) => received = Some(event),
+        // A timer or limit can wake this wait without a socket event.
+        Err(RecvTimeoutError::Timeout) => {}
+        Err(RecvTimeoutError::Disconnected) => {
+          return Ok(unevaluated(name, args));
+        }
       }
     } else {
-      // Preserve readiness probes for mixed, direct and nested waits.
+      // Readiness probes still need short slices for mixed and direct
+      // streams. Use the same deadlines while probing those sockets.
       let slice = Duration::from_millis(1);
       std::thread::sleep(remaining.map_or(slice, |time| time.min(slice)));
     }
@@ -3119,10 +3162,10 @@ fn dispatch_native(
       }
     }
     "SocketWaitNext" if (1..=2).contains(&args.len()) => {
-      Some(Ok(socket_wait(name, args, false)))
+      Some(socket_wait(name, args, false))
     }
     "SocketWaitAll" if (1..=2).contains(&args.len()) => {
-      Some(Ok(socket_wait(name, args, true)))
+      Some(socket_wait(name, args, true))
     }
     // Sockets[] — the sockets opened here, oldest first. Sockets[filter]
     // narrows them by "TCP", "ZMQ", "Client", "Server", "Local" or
