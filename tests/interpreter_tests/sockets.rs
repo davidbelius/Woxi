@@ -533,6 +533,69 @@ mod sockets {
     use super::*;
 
     #[test]
+    fn replacing_listener_routes_each_connection_to_the_new_handler_once() {
+      clear_state();
+      let script = format!(
+        r#"srv = SocketOpen[0]; port = srv["DestinationPort"];
+           old = 0; accepted = 0; received = 0;
+           Do[
+             SocketListen[srv, HandlerFunctions -> <|
+               "Accepted" -> ((old += 1) &)
+             |>];
+             Pause[0.02], {{8}}
+           ];
+           lis = SocketListen[srv, HandlerFunctions -> <|
+             "Accepted" -> ((accepted += 1) &),
+             "DataReceived" -> ((received += Length[#["DataByteArray"]]) &)
+           |>];
+           Pause[0.1];
+           clients = Table[SocketConnect[port], {{16}}];
+           Scan[(WriteString[#, "x"]) &, clients];
+           {wait} Pause[0.05];
+           result = {{old, accepted, received, srv["SocketListener"] === lis}};
+           Scan[Close, clients]; Close[srv]; result"#,
+        wait = wait_until("accepted >= 16 && received >= 16"),
+      );
+      let script = script.replace('\n', " ");
+      assert_eq!(interpret(&script).unwrap(), "{0, 16, 16, True}");
+    }
+
+    #[test]
+    fn accepted_callback_can_delete_its_listener_during_a_burst() {
+      clear_state();
+      let script = format!(
+        r#"srv = SocketOpen[0]; port = srv["DestinationPort"];
+           accepted = 0;
+           lis = SocketListen[srv, HandlerFunctions -> <|
+             "Accepted" -> ((accepted += 1; DeleteObject[lis]) &)
+           |>];
+           clients = Table[SocketConnect[port], {{16}}];
+           {wait} Pause[0.1];
+           result = {{accepted, srv["SocketListener"] === None}};
+           Scan[Close, clients]; Close[srv]; result"#,
+        wait = wait_until("accepted > 0"),
+      );
+      let script = script.replace('\n', " ");
+      assert_eq!(interpret(&script).unwrap(), "{1, True}");
+    }
+
+    #[test]
+    fn clearing_idle_listeners_releases_bound_ports() {
+      clear_state();
+      for _ in 0..4 {
+        let port = interpret(
+          r#"srv = SocketOpen[{"127.0.0.1", 0}];
+             SocketListen[srv, Identity]; srv["DestinationPort"]"#,
+        )
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+        clear_state();
+        std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+      }
+    }
+
+    #[test]
     fn sockets_lists_what_is_open() {
       clear_state();
       let result =

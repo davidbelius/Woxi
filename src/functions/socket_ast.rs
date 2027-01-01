@@ -158,6 +158,7 @@ struct ListenerEntry {
   /// what the listener reports back for the option.
   handler_keys: Vec<String>,
   stop: Arc<AtomicBool>,
+  accept: Option<AcceptThread>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -177,6 +178,7 @@ struct SocketEvent {
   /// connection, already registered by the accept thread.
   socket: String,
   kind: EventKind,
+  listener_id: Option<i128>,
 }
 
 /// The owning thread's end of the event channel, plus the counter the
@@ -1108,6 +1110,26 @@ fn socket_listen(args: &[Expr]) -> Expr {
     i128::from(u64::from_be_bytes(bytes) >> 1)
   };
   let stop = Arc::new(AtomicBool::new(false));
+  let tx = BUS.with(|bus| bus.tx.clone());
+  let accept = if let Some(listener) = listener {
+    match spawn_accept_thread(
+      uuid.clone(),
+      &listener,
+      id,
+      stop.clone(),
+      tx.clone(),
+    ) {
+      Ok(thread) => Some(thread),
+      Err(err) => {
+        crate::emit_message(&format!(
+          "SocketListen: cannot start TCP listener: {err}"
+        ));
+        return fail_expr();
+      }
+    }
+  } else {
+    None
+  };
   LISTENERS.with(|l| {
     l.borrow_mut().insert(
       id,
@@ -1116,6 +1138,7 @@ fn socket_listen(args: &[Expr]) -> Expr {
         handlers,
         handler_keys,
         stop: stop.clone(),
+        accept,
       },
     );
   });
@@ -1125,7 +1148,6 @@ fn socket_listen(args: &[Expr]) -> Expr {
     }
   });
 
-  let tx = BUS.with(|bus| bus.tx.clone());
   // A ZeroMQ socket delivers whole messages, part by part; its connection
   // threads post them as they arrive.
   if let Some(zmq) = zmq {
@@ -1136,93 +1158,149 @@ fn socket_listen(args: &[Expr]) -> Expr {
         SocketEvent {
           socket: source.clone(),
           kind: EventKind::Data(bytes, complete),
+          listener_id: None,
         },
       );
     }));
     return call1("SocketListener", Expr::Integer(id));
   }
-  match role {
-    SocketRole::Server => {
-      if let Some(listener) = listener {
-        spawn_accept_thread(uuid, listener, id, stop, tx);
-      }
-    }
-    // Listening on a connection means "hand me its incoming bytes", so the
-    // read thread starts straight away.
-    SocketRole::Client | SocketRole::Accepted => {
-      if let Some(stream) = stream {
-        spawn_read_thread(uuid, stream, stop, tx);
-      }
-    }
+  // A listener attached directly to a connection needs only a reader.
+  if role != SocketRole::Server
+    && let Some(stream) = stream
+  {
+    spawn_read_thread(uuid, stream, stop, tx);
   }
   call1("SocketListener", Expr::Integer(id))
 }
 
-/// Accept connections until the listener is deleted. Each one is registered
-/// as a socket in its own right and gets a read thread, so the handler sees
-/// `SourceSocket` for the connection and `Socket` for the server.
+/// Owns the accept thread and its queue. Joining releases its copy of the
+/// listening socket before a replacement can accept on that socket.
+#[cfg(not(target_arch = "wasm32"))]
+struct AcceptThread {
+  stop: Arc<AtomicBool>,
+  wake: mio::Waker,
+  thread: Option<std::thread::JoinHandle<()>>,
+  pending: AcceptedQueue,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for AcceptThread {
+  fn drop(&mut self) {
+    self.stop.store(true, Ordering::Release);
+    let _ = self.wake.wake();
+    if let Some(thread) = self.thread.take() {
+      let _ = thread.join();
+    }
+  }
+}
+
+/// Wait for listener readiness or an explicit shutdown wakeup. Only the
+/// evaluator thread registers connections and runs their handlers.
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_accept_thread(
   server_uuid: String,
-  listener: Arc<TcpListener>,
+  listener: &TcpListener,
   listener_id: i128,
   stop: Arc<AtomicBool>,
   tx: Sender<SocketEvent>,
-) {
-  // Accepting has to give up the CPU while it waits, and `accept` itself
-  // has no timeout — so the listener is polled instead, which is also what
-  // lets `DeleteObject` stop the thread promptly.
-  let _ = listener.set_nonblocking(true);
-  // Registering an accepted socket means touching the owning thread's
-  // registry, which this thread cannot do. The pump does it instead, from
-  // the parts handed over here.
+) -> std::io::Result<AcceptThread> {
+  use std::io::ErrorKind;
+  const LISTENER: mio::Token = mio::Token(0);
+  const STOP: mio::Token = mio::Token(1);
+  let socket = listener.try_clone()?;
+  socket.set_nonblocking(true)?;
+  let mut listener = mio::net::TcpListener::from_std(socket);
+  let mut poll = mio::Poll::new()?;
+  poll
+    .registry()
+    .register(&mut listener, LISTENER, mio::Interest::READABLE)?;
+  let wake = mio::Waker::new(poll.registry(), STOP)?;
   let pending: AcceptedQueue = Arc::new(Mutex::new(Vec::new()));
-  ACCEPTED.with(|a| a.borrow_mut().push(pending.clone()));
-  std::thread::spawn(move || {
-    while !stop.load(Ordering::Relaxed) {
-      match listener.accept() {
-        Ok((stream, peer)) => {
-          let _ = stream.set_nodelay(true);
-          let _ = stream.set_nonblocking(false);
-          let stream = Arc::new(stream);
-          let uuid = uuid_for_accepted();
-          if let Ok(mut pending) = pending.lock() {
-            pending.push(AcceptedConn {
-              uuid: uuid.clone(),
-              stream: stream.clone(),
-              peer_ip: peer.ip().to_canonical().to_string(),
-              peer_port: i128::from(peer.port()),
-              server: server_uuid.clone(),
-              listener_id,
-            });
+  let queue = pending.clone();
+  let stopping = stop.clone();
+  let thread = std::thread::Builder::new()
+    .name("woxi-tcp-accept".into())
+    .spawn(move || {
+      let mut events = mio::Events::with_capacity(2);
+      let result = 'wait: loop {
+        if stopping.load(Ordering::Acquire) {
+          break Ok(());
+        }
+        match poll.poll(&mut events, None) {
+          Ok(()) => {}
+          Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+          Err(err) => break Err(err),
+        }
+        if events.iter().any(|event| event.token() == STOP) {
+          break Ok(());
+        }
+        if !events.iter().any(|event| event.token() == LISTENER) {
+          continue;
+        }
+
+        // Readiness can be edge-triggered, so drain the accept queue.
+        while !stopping.load(Ordering::Acquire) {
+          match listener.accept() {
+            Ok((stream, peer)) => {
+              let stream: TcpStream = stream.into();
+              let _ = stream.set_nodelay(true);
+              if let Err(err) = stream.set_nonblocking(false) {
+                break 'wait Err(err);
+              }
+              let stream = Arc::new(stream);
+              let uuid = uuid_for_accepted();
+              if let Ok(mut queue) = queue.lock() {
+                queue.push(AcceptedConn {
+                  uuid: uuid.clone(),
+                  stream: stream.clone(),
+                  peer_ip: peer.ip().to_canonical().to_string(),
+                  peer_port: i128::from(peer.port()),
+                  server: server_uuid.clone(),
+                  listener_id,
+                });
+              }
+              if !post_event(
+                &tx,
+                SocketEvent {
+                  socket: uuid.clone(),
+                  kind: EventKind::Accepted,
+                  listener_id: Some(listener_id),
+                },
+              ) {
+                break 'wait Ok(());
+              }
+              spawn_read_thread(uuid, stream, stopping.clone(), tx.clone());
+            }
+            Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+            Err(err)
+              if matches!(
+                err.kind(),
+                ErrorKind::Interrupted | ErrorKind::ConnectionAborted
+              ) =>
+            {
+              continue;
+            }
+            Err(err) => break 'wait Err(err),
           }
-          if !post_event(
-            &tx,
-            SocketEvent {
-              socket: uuid.clone(),
-              kind: EventKind::Accepted,
-            },
-          ) {
-            break;
-          }
-          spawn_read_thread(uuid, stream, stop.clone(), tx.clone());
         }
-        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-          std::thread::sleep(Duration::from_millis(2));
-        }
-        Err(err) => {
-          post_event(
-            &tx,
-            SocketEvent {
-              socket: server_uuid.clone(),
-              kind: EventKind::Error(err.to_string()),
-            },
-          );
-          break;
-        }
+      };
+      if let Err(err) = result {
+        post_event(
+          &tx,
+          SocketEvent {
+            socket: server_uuid,
+            kind: EventKind::Error(err.to_string()),
+            listener_id: Some(listener_id),
+          },
+        );
       }
-    }
-  });
+    })?;
+  Ok(AcceptThread {
+    stop,
+    wake,
+    thread: Some(thread),
+    pending,
+  })
 }
 
 /// Feed everything a connection produces into the event channel until the
@@ -1263,6 +1341,7 @@ fn spawn_read_thread(
         SocketEvent {
           socket: uuid.clone(),
           kind: event,
+          listener_id: None,
         },
       ) || last
       {
@@ -1288,11 +1367,6 @@ struct AcceptedConn {
 /// thread. Filled by the accept threads, drained by the pump.
 #[cfg(not(target_arch = "wasm32"))]
 type AcceptedQueue = Arc<Mutex<Vec<AcceptedConn>>>;
-
-#[cfg(not(target_arch = "wasm32"))]
-thread_local! {
-  static ACCEPTED: RefCell<Vec<AcceptedQueue>> = const { RefCell::new(Vec::new()) };
-}
 
 /// UUIDs for accepted connections, generated off the owning thread.
 ///
@@ -1376,12 +1450,17 @@ fn drain_events() -> Vec<String> {
 /// Move everything the accept threads have taken into the registry.
 #[cfg(not(target_arch = "wasm32"))]
 fn register_accepted() {
-  let taken: Vec<AcceptedConn> = ACCEPTED.with(|queues| {
-    queues
+  let taken: Vec<AcceptedConn> = LISTENERS.with(|listeners| {
+    listeners
       .borrow()
-      .iter()
-      .filter_map(|queue| {
-        queue.lock().ok().map(|mut q| std::mem::take(&mut *q))
+      .values()
+      .filter_map(|entry| entry.accept.as_ref())
+      .filter_map(|accept| {
+        accept
+          .pending
+          .lock()
+          .ok()
+          .map(|mut q| std::mem::take(&mut *q))
       })
       .flatten()
       .collect()
@@ -1438,6 +1517,9 @@ fn handle_event(event: &SocketEvent) -> Option<String> {
   let listener_id = with_registry(|reg| {
     reg.entries.get(&event.socket).and_then(|e| e.listener_id)
   })?;
+  if event.listener_id.is_some_and(|id| id != listener_id) {
+    return None;
+  }
   let owner = owning_socket(&event.socket);
   if matches!(event.kind, EventKind::Closed) {
     with_registry(|reg| {
